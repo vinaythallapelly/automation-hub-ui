@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Commerce Hub Sandbox Storefront</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --success: #10b981;
+      --error: #f43f5e;
+      --glass: rgba(30, 41, 59, 0.7);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Outfit', sans-serif;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 2rem;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2.5rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.5rem;
+    }
+
+    .logo-container {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .logo-badge {
+      width: 2.5rem;
+      height: 2.5rem;
+      border-radius: 0.75rem;
+      background: linear-gradient(135deg, var(--primary), #a855f7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 1.25rem;
+      box-shadow: 0 0 15px rgba(99, 102, 241, 0.4);
+    }
+
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+
+    .badge {
+      font-size: 0.75rem;
+      background-color: var(--border);
+      padding: 0.25rem 0.75rem;
+      border-radius: 2rem;
+      color: var(--muted);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .search-box {
+      position: relative;
+      width: 100%;
+      max-width: 400px;
+    }
+
+    .search-box input {
+      width: 100%;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.75rem 1rem 0.75rem 2.5rem;
+      border-radius: 0.75rem;
+      outline: none;
+      transition: all 0.2s ease;
+      font-size: 0.875rem;
+    }
+
+    .search-box input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+    }
+
+    .search-box svg {
+      position: absolute;
+      left: 0.875rem;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 1rem;
+      height: 1rem;
+      fill: var(--muted);
+    }
+
+    .container {
+      display: grid;
+      grid-template-columns: 1.8fr 1.2fr;
+      gap: 2rem;
+      flex-grow: 1;
+    }
+
+    @media (max-width: 1024px) {
+      .container {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .glass-panel {
+      background: var(--glass);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 1rem;
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel-title {
+      font-size: 1.125rem;
+      font-weight: 600;
+      margin-bottom: 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .products-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 1.5rem;
+    }
+
+    .product-card {
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.25rem;
+      transition: transform 0.2s ease, border-color 0.2s ease;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 280px;
+    }
+
+    .product-card:hover {
+      transform: translateY(-4px);
+      border-color: var(--primary);
+    }
+
+    .product-title {
+      font-size: 1rem;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+    }
+
+    .product-desc {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 1rem;
+      line-height: 1.4;
+      flex-grow: 1;
+    }
+
+    .product-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: auto;
+    }
+
+    .product-price {
+      font-weight: 700;
+      color: var(--text);
+      font-size: 1.125rem;
+    }
+
+    button.btn {
+      background-color: var(--primary);
+      color: var(--text);
+      border: none;
+      padding: 0.5rem 1rem;
+      border-radius: 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    button.btn:hover {
+      background-color: var(--primary-hover);
+    }
+
+    button.btn:disabled {
+      background-color: var(--border);
+      color: var(--muted);
+      cursor: not-allowed;
+    }
+
+    .cart-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 1rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .cart-item-info h4 {
+      font-size: 0.875rem;
+      font-weight: 600;
+    }
+
+    .cart-item-info p {
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    .cart-totals {
+      margin-top: 1.5rem;
+      border-top: 1px solid var(--border);
+      padding-top: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .totals-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    .totals-row.grand-total {
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: var(--text);
+      border-top: 1px dashed var(--border);
+      padding-top: 0.75rem;
+      margin-top: 0.5rem;
+    }
+
+    .checkout-form {
+      margin-top: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.375rem;
+    }
+
+    .form-group label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .form-group input, .form-group select {
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.625rem 0.875rem;
+      border-radius: 0.5rem;
+      outline: none;
+      font-size: 0.875rem;
+      width: 100%;
+    }
+
+    .form-group input:focus, .form-group select:focus {
+      border-color: var(--primary);
+    }
+
+    .checkout-btn {
+      width: 100%;
+      background-color: var(--success);
+      font-size: 0.875rem;
+      padding: 0.75rem;
+      border-radius: 0.5rem;
+      font-weight: 600;
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      transition: filter 0.15s ease;
+      margin-top: 1.5rem;
+    }
+
+    .checkout-btn:hover {
+      filter: brightness(1.1);
+    }
+
+    .checkout-btn:disabled {
+      background-color: var(--border);
+      color: var(--muted);
+      cursor: not-allowed;
+    }
+
+    /* Loading and Status Screens */
+    .overlay-screen {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 3rem 1.5rem;
+      flex-grow: 1;
+    }
+
+    .spinner {
+      width: 3.5rem;
+      height: 3.5rem;
+      border: 4px solid rgba(99, 102, 241, 0.1);
+      border-left-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-bottom: 1.5rem;
+    }
+
+    @keyframes spin {
+      100% { transform: rotate(360deg); }
+    }
+
+    .status-icon {
+      width: 4.5rem;
+      height: 4.5rem;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1.5rem;
+    }
+
+    .status-icon.success {
+      background-color: rgba(16, 185, 129, 0.1);
+      border: 2px solid var(--success);
+      color: var(--success);
+    }
+
+    .status-icon.error {
+      background-color: rgba(244, 63, 94, 0.1);
+      border: 2px solid var(--error);
+      color: var(--error);
+    }
+
+    .status-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      margin-bottom: 0.5rem;
+    }
+
+    .status-msg {
+      font-size: 0.875rem;
+      color: var(--muted);
+      max-width: 320px;
+      line-height: 1.5;
+    }
+
+    .empty-cart-msg {
+      text-align: center;
+      color: var(--muted);
+      padding: 3rem 1rem;
+      font-size: 0.875rem;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="logo-container">
+      <div class="logo-badge">C</div>
+      <div>
+        <h1>Commerce Hub Sandbox</h1>
+        <div style="font-size: 0.625rem; color: var(--muted); text-transform: uppercase; font-weight: 700; letter-spacing: 0.05em;">Checkout Gateway</div>
+      </div>
+    </div>
+    <span class="badge" id="env-badge">Active Environment: Production</span>
+  </header>
+
+  <div class="container" id="main-content">
+    
+    <!-- Left panel: Catalog -->
+    <div class="glass-panel">
+      <div class="panel-title">
+        <span>Product Catalog</span>
+        <div class="search-box">
+          <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+          <input type="text" id="search-input" placeholder="Search by name (e.g. Samsung)..." oninput="filterProducts()">
+        </div>
+      </div>
+
+      <div class="products-grid" id="products-list">
+        <!-- Products will load dynamically -->
+      </div>
+    </div>
+
+    <!-- Right panel: Checkout / Cart -->
+    <div class="glass-panel" id="cart-panel">
+      <div class="panel-title">
+        <span>Your Shopping Cart</span>
+        <span class="badge" id="cart-count">0 items</span>
+      </div>
+
+      <div id="cart-items-container">
+        <div class="empty-cart-msg">Your shopping cart is currently empty.</div>
+      </div>
+
+      <div id="checkout-section" style="display: none;">
+        <div class="cart-totals">
+          <div class="totals-row">
+            <span>Subtotal</span>
+            <span id="subtotal-val">$0.00</span>
+          </div>
+          <div class="totals-row">
+            <span>Tax (Estimated)</span>
+            <span id="tax-val">$0.00</span>
+          </div>
+          <div class="totals-row grand-total">
+            <span>Total</span>
+            <span id="grand-total-val">$0.00</span>
+          </div>
+        </div>
+
+        <form class="checkout-form" id="payment-form" onsubmit="handleCheckout(event)">
+          <div class="form-group">
+            <label>Customer Account</label>
+            <select id="user-select" onchange="switchUser()">
+              <option value="test.qa@commerce-hub.com">Vinay Developer (Standard Customer) - test.qa@commerce-hub.com</option>
+              <option value="vip.buyer@commerce-hub.com">VIP Purchasing Daemon - vip.buyer@commerce-hub.com</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>Shipping Address</label>
+            <input type="text" id="address-input" value="128 Tech Parkway, San Jose, CA" required>
+          </div>
+
+          <div class="form-group">
+            <label>Credit Card Number</label>
+            <input type="text" id="cc-input" placeholder="4111 •••• •••• 1111" value="4111 8837 2911 1111" required>
+          </div>
+
+          <button type="submit" class="checkout-btn" id="submit-btn">Authorize Order</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Loading Screen (Displayed during payment auth) -->
+    <div class="glass-panel overlay-screen" id="loading-screen">
+      <div class="spinner"></div>
+      <h3 class="status-title">Processing Transaction...</h3>
+      <p class="status-msg">Securing merchant token, running anti-fraud calculations, and dispatching transaction authorization to payment engine.</p>
+    </div>
+
+    <!-- Success Screen -->
+    <div class="glass-panel overlay-screen" id="success-screen">
+      <div class="status-icon success">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+      </div>
+      <h3 class="status-title">Order Authorized</h3>
+      <p class="status-msg" id="success-msg">Your transaction was completed successfully! Reference: SO-883719001. Outbound stock adjustments sent to SAP ERP.</p>
+    </div>
+
+    <!-- Failure Screen -->
+    <div class="glass-panel overlay-screen" id="error-screen">
+      <div class="status-icon error">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </div>
+      <h3 class="status-title">Payment Declined</h3>
+      <p class="status-msg" id="error-msg">Authorization declined by merchant bank. Response: 403 Forbidden (Limit Exceeded).</p>
+    </div>
+
+  </div>
+
+  <script>
+    // Product catalog data
+    const products = [
+      { id: "prod-1", name: "Samsung Galaxy S24", desc: "Flagship smart phone featuring Onyx Black finish, 256GB storage, and hybrid AI search capability.", price: 899.99, cat: "Electronics" },
+      { id: "prod-2", name: "SAP Enterprise Connector", desc: "Bidirectional high-performance ImpEx gateway sync license with real-time logging hook.", price: 1499.00, cat: "SAP Utilities" },
+      { id: "prod-3", name: "OAuth Identity MFA Module", desc: "Secondary multi-factor authentication security suite validating OAuth JWT tokens on renew.", price: 150.00, cat: "Security" },
+      { id: "prod-4", name: "Product Indexing Solr Daemon", desc: "Automated cronjob background indexing connector for extreme search performance.", price: 420.00, cat: "Backend" }
+    ];
+
+    let cart = [];
+
+    // Initialize Page
+    function init() {
+      // Parse query params to set active env
+      const urlParams = new URLSearchParams(window.location.search);
+      const envName = urlParams.get('env') || 'Production';
+      const user = urlParams.get('user');
+      const cc = urlParams.get('cc');
+      const address = urlParams.get('address');
+      
+      document.getElementById('env-badge').innerText = `Active Environment: ${envName}`;
+      
+      if (user) {
+        document.getElementById('user-select').value = user;
+      }
+      if (cc) {
+        document.getElementById('cc-input').value = cc;
+      }
+      if (address) {
+        document.getElementById('address-input').value = address;
+      }
+
+      renderProducts(products);
+    }
+
+    function renderProducts(list) {
+      const container = document.getElementById('products-list');
+      container.innerHTML = '';
+      
+      list.forEach(p => {
+        const card = document.createElement('div');
+        card.className = 'product-card';
+        card.id = `card-${p.id}`;
+        card.innerHTML = `
+          <div>
+            <span class="badge" style="font-size: 0.65rem; color: var(--primary); background-color: rgba(99, 102, 241, 0.1); border-color: rgba(99, 102, 241, 0.2);">${p.cat}</span>
+            <h3 class="product-title" style="margin-top: 0.5rem;">${p.name}</h3>
+            <p class="product-desc">${p.desc}</p>
+          </div>
+          <div class="product-footer">
+            <span class="product-price">$${p.price.toFixed(2)}</span>
+            <button class="btn add-to-cart-btn" id="btn-${p.id}" onclick="addToCart('${p.id}')">Add to Cart</button>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function filterProducts() {
+      const query = document.getElementById('search-input').value.toLowerCase().trim();
+      const filtered = products.filter(p => p.name.toLowerCase().includes(query) || p.desc.toLowerCase().includes(query));
+      renderProducts(filtered);
+    }
+
+    function addToCart(productId) {
+      const p = products.find(prod => prod.id === productId);
+      if (!p) return;
+
+      const existing = cart.find(item => item.product.id === productId);
+      if (existing) {
+        existing.quantity += 1;
+      } else {
+        cart.push({ product: p, quantity: 1 });
+      }
+
+      updateCartUI();
+    }
+
+    function updateCartUI() {
+      const container = document.getElementById('cart-items-container');
+      const checkoutSection = document.getElementById('checkout-section');
+      const cartCountBadge = document.getElementById('cart-count');
+      
+      const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+      cartCountBadge.innerText = `${totalItems} item${totalItems !== 1 ? 's' : ''}`;
+
+      if (cart.length === 0) {
+        container.innerHTML = `<div class="empty-cart-msg">Your shopping cart is currently empty.</div>`;
+        checkoutSection.style.display = 'none';
+        return;
+      }
+
+      container.innerHTML = '';
+      let subtotal = 0;
+
+      cart.forEach(item => {
+        const itemCost = item.product.price * item.quantity;
+        subtotal += itemCost;
+
+        const el = document.createElement('div');
+        el.className = 'cart-item';
+        el.innerHTML = `
+          <div class="cart-item-info">
+            <h4 class="cart-item-title">${item.product.name}</h4>
+            <p>Quantity: <span class="cart-item-qty">${item.quantity}</span></p>
+          </div>
+          <div style="font-weight: 600; font-size: 0.875rem;">$${itemCost.toFixed(2)}</div>
+        `;
+        container.appendChild(el);
+      });
+
+      // Update math
+      const tax = subtotal * 0.0825;
+      const total = subtotal + tax;
+
+      document.getElementById('subtotal-val').innerText = `$${subtotal.toFixed(2)}`;
+      document.getElementById('tax-val').innerText = `$${tax.toFixed(2)}`;
+      document.getElementById('grand-total-val').innerText = `$${total.toFixed(2)}`;
+
+      checkoutSection.style.display = 'block';
+    }
+
+    function switchUser() {
+      // Can add custom profiles
+    }
+
+    function handleCheckout(e) {
+      e.preventDefault();
+      
+      const address = document.getElementById('address-input').value;
+      const cc = document.getElementById('cc-input').value.replace(/\s/g, '');
+      const user = document.getElementById('user-select').value;
+      
+      // Hide cart panel
+      document.getElementById('cart-panel').style.display = 'none';
+      document.getElementById('products-list').parentElement.style.display = 'none';
+      
+      // Display Loading panel
+      const loadingScreen = document.getElementById('loading-screen');
+      loadingScreen.style.display = 'flex';
+
+      setTimeout(() => {
+        loadingScreen.style.display = 'none';
+        
+        // Simulating error if CC ends with 403 or if it starts with 403
+        if (cc.includes('403') || cc === '403 Forbidden' || cc === '403') {
+          const errScreen = document.getElementById('error-screen');
+          errScreen.style.display = 'flex';
+        } else {
+          const successScreen = document.getElementById('success-screen');
+          const orderCode = 'SO-' + Math.floor(100000000 + Math.random() * 900000000);
+          document.getElementById('success-msg').innerHTML = `Your transaction was completed successfully! <br><strong>Reference Code: ${orderCode}</strong>.<br>Outbound stock adjustments synchronized in SAP ERP.`;
+          successScreen.style.display = 'flex';
+        }
+      }, 2500);
+    }
+
+    window.onload = init;
+  </script>
+</body>
+</html>

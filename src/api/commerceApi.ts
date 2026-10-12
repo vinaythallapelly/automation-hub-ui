@@ -1,0 +1,2380 @@
+import { hubJson } from './client';
+import { channelOfSession, loadOccFields, readHubCommerceChannel, readHubCommerceLang } from '../lib/hubEnv';
+
+export type CommerceTarget = {
+    id: string;
+    name: string;
+    hostBase: string;
+    tokenUrl: string;
+    ciamLoginUrl: string;
+    preferRedirect?: string;
+    site: string;
+    wechatEnabled?: boolean;
+};
+
+export type CommerceSession = {
+    env: string;
+    channel?: string;
+    clientId?: string;
+    token: string;
+    userId: string;
+    ciamUid?: string;
+    email?: string;
+    name?: string;
+    guestToken?: string;
+    userToken?: string;
+    userTokenExpiresAt?: number;
+    cartId?: string;
+    hostBase?: string;
+    ciamLoginUrl?: string;
+    preferRedirect?: string;
+    loginMode?: string;
+    reauth?: boolean;
+    error?: string;
+};
+
+export const CHECKOUT_TYPES = [
+    'HOMEDELIVERYNONTRAVELLER',
+    'HOMEDELIVERYTRAVELLER',
+    'ARRIVAL',
+    'DEPARTURE',
+    'LANDSIDE'
+] as const;
+
+export type CheckoutType = (typeof CHECKOUT_TYPES)[number];
+
+export type Money = {
+    formattedValue?: string;
+    value?: number;
+    currencyIso?: string;
+};
+
+export type AppliedVoucher = {
+    voucherCode?: string;
+    code?: string;
+    name?: string;
+    appliedValue?: Money;
+    valueFormatted?: string;
+    value?: number;
+};
+
+export type RewardDetails = {
+    crPoints?: {
+        maximumRedemptionAmount?: number;
+        redeemablePoints?: number;
+        rewardPoints?: number;
+        balanceAmount?: number;
+    };
+    skyTrax?: {
+        totalVoucherValue?: number;
+        maximumRedemptionAmount?: number;
+        totalVoucherCount?: number;
+    };
+};
+
+export type CurrencyRow = {
+    key?: string;
+    value?: Money;
+};
+
+export type ChannelPrice = {
+    channelCode?: string;
+    code?: string;
+    price?: CurrencyRow[] | Money;
+    originPrice?: CurrencyRow[] | Money;
+    bcrsDepositAmount?: CurrencyRow[] | Money;
+    rewardPoints?: number;
+    gstAbsorbed?: boolean;
+};
+
+export type CagOffer = {
+    code: string;
+    productCode?: string;
+    shopName?: string;
+    shopImageUrl?: string;
+    stockStatus?: string;
+    quantity?: number;
+    shopTogetherAvailableQuantity?: number;
+    eligibleForBcrs?: boolean;
+    bcrsDepositAmount?: CurrencyRow[] | Money;
+    rewardPoints?: number;
+    potentialPromotionLabels?: string[];
+    price?: Money;
+    originPrice?: Money;
+    channelPrices?: ChannelPrice[];
+};
+
+export type ProductImage = {
+    url?: string;
+    imageType?: string;
+    format?: string;
+};
+
+export type VariantQualifier = {
+    name?: string;
+    value?: string;
+};
+
+export type ProductVariant = {
+    code?: string;
+    images?: ProductImage[];
+    offers?: CagOffer[];
+    saleMeasureType?: string;
+    variantOptionQualifiers?: VariantQualifier[];
+    variant?: ProductVariant[];
+};
+
+export type ProductRanking = {
+    categoryId?: string;
+    categoryName?: string;
+    categoryType?: string;
+    operatorState?: string;
+    rank?: number;
+};
+
+export type ProductHit = {
+    code: string;
+    name?: string;
+    manufacturer?: string;
+    description?: string;
+    additionalDescription?: string;
+    imageUrl?: string;
+    inStock?: boolean;
+    exclusive?: boolean;
+    promo?: boolean;
+    sellingFast?: boolean;
+    newProduct?: boolean;
+    onlyFewLeft?: boolean;
+    from?: boolean;
+    eligibleForBcrs?: boolean;
+    cagGiftWrapping?: boolean;
+    potentialPromotionLabels?: string[];
+    originPrice?: Money;
+    price?: Money;
+    images?: ProductImage[];
+    categories?: Array<{ code?: string; name?: string }>;
+    brandCategories?: Array<{ code?: string; name?: string }>;
+    offers?: CagOffer[];
+    variantOptions?: ProductVariant[];
+    ranking?: ProductRanking;
+    sequence?: number;
+};
+
+export type ShopperMode = 'traveller' | 'nonTraveller';
+
+export const TRAVELLER_POINTS = ['HOMEDELIVERYTRAVELLER', 'ARRIVAL', 'DEPARTURE'] as const;
+export const NON_TRAVELLER_POINTS = ['HOMEDELIVERYNONTRAVELLER', 'LANDSIDE'] as const;
+
+export const CHECKOUT_LABELS: Record<CheckoutType, string> = {
+    ARRIVAL: 'On Arrival',
+    DEPARTURE: 'At Departure',
+    HOMEDELIVERYTRAVELLER: 'Delivery in SG',
+    HOMEDELIVERYNONTRAVELLER: 'Delivery in SG',
+    LANDSIDE: 'Landside'
+};
+
+export const CHECKOUT_HINTS: Partial<Record<CheckoutType, string>> = {
+    ARRIVAL: 'Shop from 30 days to 12 hours before arrival and pick up at the iShopChangi Collection Centre in your arriving terminal.',
+    DEPARTURE: 'Shop from 30 days to 12 hours before departure and pick up at the iShopChangi Collection Centre airside.',
+    HOMEDELIVERYTRAVELLER: 'Delivered in Singapore for travellers. Arrival flight and delivery address/slot are required at checkout.',
+    HOMEDELIVERYNONTRAVELLER: 'Delivered in Singapore for non-travellers.',
+    LANDSIDE: 'Collect landside at the selected location.'
+};
+
+export type FacetValue = {
+    code: string;
+    name?: string;
+    count?: number;
+    selected?: boolean;
+    facetValueData?: FacetValue[];
+    query?: { query?: { value?: string }; url?: string };
+};
+
+export type SearchFacet = {
+    code: string;
+    name?: string;
+    values?: FacetValue[];
+};
+
+export function parseCommerceError(error: unknown): string {
+    const raw = error instanceof Error ? error.message : String(error);
+    if (raw.includes('CHECKOUT_ERR_001')) {
+        return 'Delivery date is before the earliest Hybris can fulfill (cutoff or holidays). Refresh Checkout 1 and save again.';
+    }
+    if (raw.includes('CHECKOUT_ERR_002')) {
+        return 'Home-delivery checkout is not allowed for this cart.';
+    }
+    if (/invalid_token|Malformed token|Invalid access token/i.test(raw)) {
+        return 'OCC session expired. Click CIAM login in the header, then search again.';
+    }
+    try {
+        const json = JSON.parse(raw);
+        return json.error || json.message || raw;
+    } catch {
+        return raw.slice(0, 800);
+    }
+}
+
+function post<T>(path: string, body: Record<string, unknown>, init: RequestInit = {}): Promise<T> {
+    return hubJson<T>(path, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        ...init
+    });
+}
+
+function sessionBody(session: CommerceSession, extra: Record<string, unknown> = {}) {
+    const channel = channelOfSession(session);
+    return {
+        env: session.env,
+        token: session.userToken || session.token,
+        userId: session.userId,
+        cartId: session.cartId,
+        channel,
+        clientId: session.clientId,
+        fields: loadOccFields(),
+        lang: readHubCommerceLang(),
+        ...extra
+    };
+}
+
+export const getCommerceTargets = () => hubJson<CommerceTarget[]>('/api/commerce/targets');
+
+export const commerceToken = (env: string, channel = readHubCommerceChannel(env), timeoutMs?: number) =>
+    post<CommerceSession>('/api/commerce/token', { env, channel, fields: loadOccFields(), lang: readHubCommerceLang() },
+        timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {});
+
+export const commerceCiam = (session: Pick<CommerceSession, 'env' | 'token' | 'channel' | 'clientId'>, code: string) =>
+    post<CommerceSession>('/api/commerce/ciam', {
+        env: session.env,
+        token: session.token,
+        channel: channelOfSession(session) || readHubCommerceChannel(session.env),
+        clientId: session.clientId,
+        code,
+        fields: loadOccFields(),
+        lang: readHubCommerceLang()
+    });
+
+export const commerceShopperProfile = (session: Pick<CommerceSession, 'env' | 'token' | 'userId' | 'channel' | 'clientId'>) =>
+    post<Pick<CommerceSession, 'email' | 'name' | 'userId' | 'ciamUid'>>('/api/commerce/me', {
+        env: session.env,
+        token: session.token,
+        userId: session.userId,
+        channel: channelOfSession(session) || readHubCommerceChannel(session.env),
+        clientId: session.clientId,
+        fields: loadOccFields(),
+        lang: readHubCommerceLang()
+    });
+
+export const commerceOccProfile = (session: CommerceSession, fields = 'FULL') =>
+    post<Record<string, unknown>>('/api/commerce/profile', sessionBody(session, { fields }));
+
+export const commerceSessionFromToken = (env: string, token: string, channel = readHubCommerceChannel(env)) =>
+    post<CommerceSession>('/api/commerce/session-from-token', {
+        env,
+        token,
+        channel,
+        fields: loadOccFields(),
+        lang: readHubCommerceLang()
+    });
+
+export const commerceSearch = (session: CommerceSession, query: string, currentPage = 0, pageSize = 48, fields = loadOccFields()) =>
+    post<Record<string, unknown>>('/api/commerce/search', sessionBody(session, {
+        query: normalizeOccSearchQuery(query),
+        currentPage,
+        pageSize,
+        fields
+    }));
+
+export const commerceProduct = (session: CommerceSession, productCode: string, fields = loadOccFields()) =>
+    post<ProductHit>('/api/commerce/products', sessionBody(session, { productCode, fields }));
+
+export const commerceCreateCart = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/carts', sessionBody(session));
+
+export const commerceGetCart = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/carts/get', sessionBody(session));
+
+export const commerceAddEntry = (session: CommerceSession, offerCode: string, quantity = 1, checkoutType = 'HOMEDELIVERYNONTRAVELLER', pwpCode?: string) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries', sessionBody(session, {
+        productCode: offerCode,
+        quantity,
+        checkoutType,
+        ...(pwpCode ? { pwpCode } : {})
+    }));
+
+export const commercePatchQty = (session: CommerceSession, entryNumber: number, quantity: number) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries/qty', sessionBody(session, { entryNumber, quantity }));
+
+export const commerceRemoveEntry = (session: CommerceSession, entryNumber: number) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries/remove', sessionBody(session, { entryNumber }));
+
+export const commerceApplyVoucher = (session: CommerceSession, voucherId: string) =>
+    post<Record<string, unknown>>('/api/commerce/carts/vouchers', sessionBody(session, { voucherId }));
+
+export const commerceDeleteVoucher = (session: CommerceSession, voucherId: string) =>
+    post<Record<string, unknown>>('/api/commerce/carts/vouchers/remove', sessionBody(session, { voucherId }));
+
+export const commerceRewardDetails = (session: CommerceSession) =>
+    post<RewardDetails>('/api/commerce/carts/rewards', sessionBody(session));
+
+export const commerceRedeemCr = (session: CommerceSession, redemptionValue: number, redemptionCycle = 'CURRENT') =>
+    post<Record<string, unknown>>('/api/commerce/carts/rewards/cr', sessionBody(session, { redemptionValue, redemptionCycle }));
+
+export const commerceResetCr = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/carts/rewards/cr/reset', sessionBody(session));
+
+export const commerceRedeemEvs = (session: CommerceSession, redemptionValue: number) =>
+    post<Record<string, unknown>>('/api/commerce/carts/rewards/evs', sessionBody(session, { redemptionValue }));
+
+export const commerceResetEvs = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/carts/rewards/evs/reset', sessionBody(session));
+
+export const commerceRedeemSkyTraxVoucher = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/carts/rewards/evs/redeem', sessionBody(session));
+
+export const commerceDelivery = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/carts/delivery', sessionBody(session));
+
+export const commerceHomeDelivery = (session: CommerceSession, address: Record<string, unknown> = {}) =>
+    post<Record<string, unknown>>('/api/commerce/carts/delivery/home', sessionBody(session, address));
+
+export const commerceSaveDelivery = (session: CommerceSession, delivery: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/carts/delivery/save', sessionBody(session, { delivery }));
+
+export const commerceCreateAddress = (session: CommerceSession, address: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/carts/address', sessionBody(session, address));
+
+export const commerceAddresses = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/addresses', sessionBody(session));
+
+export const commerceSaveCollection = (session: CommerceSession, collection: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/carts/collection/save', sessionBody(session, { collection }));
+
+export const commerceValidateCart = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/carts/validate', sessionBody(session));
+
+export const commerceSearchFlights = (session: CommerceSession, flightType: string, flightNumber: string, formattedDate: string) =>
+    post<Record<string, unknown>>('/api/commerce/flights/search', sessionBody(session, { flightType, flightNumber, formattedDate }));
+
+export const commerceSaveFlight = (session: CommerceSession, flightType: string, flightNumber: string, scheduledTime: string, formattedDate?: string) =>
+    post<Record<string, unknown>>('/api/commerce/flights/save', sessionBody(session, {
+        flightType,
+        flightNumber,
+        scheduledTime,
+        formattedDate: formattedDate || scheduledTime.slice(0, 10)
+    }));
+
+export type FlightAirport = {
+    cityName?: string;
+    portCode?: string;
+    portName?: string;
+};
+
+export type ScheduledFlight = {
+    flightNumber?: string;
+    scheduledDateString?: string;
+    arrivalDateTime?: string;
+    departureDateTime?: string;
+    arrivalDateTimeString?: string;
+    departureDateTimeString?: string;
+    departureAirport?: FlightAirport;
+    arrivalAirport?: FlightAirport;
+};
+
+export function asFlights(payload: Record<string, unknown> | null | undefined): ScheduledFlight[] {
+    const list = payload?.scheduledFlights;
+    return Array.isArray(list) ? list as ScheduledFlight[] : [];
+}
+
+export function toOccLocalDateTime(value: string | null | undefined): string {
+    if (!value) {
+        return '';
+    }
+    const trimmed = String(value).trim();
+    const withTime = trimmed.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2}))?/);
+    if (withTime) {
+        return `${withTime[1]}:${withTime[2] || '00'}`;
+    }
+    const dateOnly = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+    return dateOnly ? `${dateOnly[1]}T00:00:00` : trimmed.slice(0, 19);
+}
+
+export function flightDateTime(flight: ScheduledFlight, flightType: string): string {
+    const raw = flight.scheduledDateString
+        || (flightType === 'ARRIVAL' ? (flight.arrivalDateTimeString || '') : (flight.departureDateTimeString || ''))
+        || (flightType === 'ARRIVAL' ? (flight.arrivalDateTime || '') : (flight.departureDateTime || ''))
+        || flight.scheduledDateString
+        || '';
+    return toOccLocalDateTime(raw);
+}
+
+export function flightRouteTitle(flight: ScheduledFlight): string {
+    const from = flight.departureAirport?.cityName || flight.departureAirport?.portName || flight.departureAirport?.portCode || 'Origin';
+    const to = flight.arrivalAirport?.cityName || flight.arrivalAirport?.portName || flight.arrivalAirport?.portCode || 'Singapore';
+    return `${from} to ${to} · ${flight.flightNumber || ''}`.trim();
+}
+
+export function flightWhenLabel(flight: ScheduledFlight, flightType: string): string {
+    const iso = flightDateTime(flight, flightType);
+    const date = iso ? new Date(iso.includes('T') ? iso : `${iso}T00:00:00`) : null;
+    if (!date || Number.isNaN(date.getTime())) {
+        return flight.scheduledDateString || '';
+    }
+    const day = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', weekday: 'long' });
+    const hours = date.getHours();
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${day} | ${hours}:${minutes}`;
+}
+
+export const commerceOrders = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/orders', sessionBody(session));
+
+export const commerceOrder = (session: CommerceSession, orderCode: string, fields = 'FULL') =>
+    post<Record<string, unknown>>('/api/commerce/orders/detail', sessionBody(session, { orderCode, fields }));
+
+export const commerceCancelOrder = (session: CommerceSession, orderCode: string, reason = 'REFUND_101') =>
+    post<Record<string, unknown>>('/api/commerce/orders/cancel', sessionBody(session, { orderCode, reason }));
+
+export const commerceMiddlewareCancel = (session: CommerceSession, payload: Record<string, unknown>) =>
+    commerceMiddlewareCancelForEnv(session.env, payload);
+
+export const commerceMiddlewareRevise = (session: CommerceSession, payload: Record<string, unknown>) =>
+    commerceMiddlewareReviseForEnv(session.env, payload);
+
+export const commerceMiddlewareCancelForEnv = (env: string, payload: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/orders/middleware/cancel', { env, payload });
+
+export const commerceMiddlewareReviseForEnv = (env: string, payload: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/orders/middleware/revise', { env, payload });
+
+export function mwCancelPath(orderCode: string, auto = true): string {
+    const params = new URLSearchParams();
+    const code = orderCode.trim();
+    if (code) {
+        params.set('order', code);
+    }
+    if (auto) {
+        params.set('auto', '1');
+    }
+    const query = params.toString();
+    return query ? `/cancel?${query}` : '/cancel';
+}
+
+export const commerceCreateMiraklOrder = (session: CommerceSession, payload: Record<string, unknown>) =>
+    commerceCreateMiraklOrderForEnv(session.env, payload);
+
+/** OCC createmiraklorder uses the trusted client token, not the shopper CIAM session. */
+export const commerceCreateMiraklOrderForEnv = (env: string, payload: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/orders/middleware/createmirakl', { env, payload });
+
+export const LAST_ORDER_KEY = 'cagLastOrderCode';
+
+export const commercePreparePayment = (session: CommerceSession, payment: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/payment/prepare', sessionBody(session, payment));
+
+export const commercePaymentRelay = (session: CommerceSession, invoiceId: string) =>
+    post<Record<string, unknown>>('/api/commerce/payment/relay', sessionBody(session, { invoiceId }));
+
+export const commerceBackEndPlaceOrder = (session: CommerceSession, payload: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/orders/backend', sessionBody(session, { payload }));
+
+export const commerceFrontEndValidate = (session: CommerceSession, paymentResponse: string) =>
+    post<Record<string, unknown>>('/api/commerce/orders/validate', sessionBody(session, { paymentResponse }));
+
+export const commerceCheckOrder = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/orders/check', sessionBody(session));
+
+export function parse2c2pPaymentResponse(raw: string): { plain: string; invoiceNo: string; decoded: Record<string, unknown> } {
+    let plain = (raw || '').trim();
+    if (!plain) {
+        throw new Error('paymentResponse missing from 2C2P return');
+    }
+    if (plain.includes('paymentResponse=')) {
+        const extracted = new URLSearchParams(plain.startsWith('?') ? plain.slice(1) : plain).get('paymentResponse');
+        if (extracted) {
+            plain = extracted;
+        }
+    }
+    if ((plain.startsWith('"') && plain.endsWith('"')) || (plain.startsWith("'") && plain.endsWith("'"))) {
+        plain = plain.slice(1, -1);
+    }
+    let decoded: Record<string, unknown>;
+    try {
+        decoded = JSON.parse(atob(plain)) as Record<string, unknown>;
+    } catch {
+        try {
+            decoded = JSON.parse(plain) as Record<string, unknown>;
+        } catch {
+            throw new Error('paymentResponse is not base64 JSON (cagdevsf: JSON.parse(atob(paymentResponse)))');
+        }
+    }
+    const invoiceNo = String(decoded.invoiceNo || decoded.invoiceID || decoded.invoiceId || '');
+    if (!invoiceNo) {
+        throw new Error('invoiceNo missing in decoded paymentResponse');
+    }
+    return { plain, invoiceNo, decoded };
+}
+
+export function occStatus(payload: Record<string, unknown> | null | undefined): string {
+    return String(payload?.status || payload?.result || '');
+}
+
+export function occFailed(payload: Record<string, unknown> | null | undefined): boolean {
+    return occStatus(payload).toUpperCase() === 'FAILURE' || occStatus(payload).toUpperCase() === 'ERROR';
+}
+
+export function occOrderCode(payload: Record<string, unknown> | null | undefined): string {
+    if (!payload) {
+        return '';
+    }
+    const nested = payload.order as Record<string, unknown> | undefined;
+    return String(payload.code || payload.orderCode || nested?.code || '');
+}
+
+export function isAnonymousUser(userId?: string): boolean {
+    return !userId || userId === 'anonymous';
+}
+
+export function isCartNotFoundError(error: unknown): boolean {
+    const message = parseCommerceError(error);
+    return /Cart not found|No cart created yet|CART_NOT_FOUND|subjectType"\s*:\s*"cart/i.test(message);
+}
+
+export function looksLikeGuid(value?: string): boolean {
+    return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim());
+}
+
+function asCartRef(value: unknown): string | undefined {
+    if (typeof value === 'string' && value.trim()) {
+        return value.trim();
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+        return String(value);
+    }
+    return undefined;
+}
+
+export function cartIdFrom(cart: Record<string, unknown> | null | undefined, userId?: string): string | undefined {
+    if (!cart) {
+        return undefined;
+    }
+    const guid = asCartRef(cart.guid);
+    const code = asCartRef(cart.code) || asCartRef(cart.cartId);
+    if (isAnonymousUser(userId)) {
+        return guid || code;
+    }
+    return code;
+}
+
+export async function ensureCommerceCart(session: CommerceSession): Promise<{ session: CommerceSession; cart: Record<string, unknown> }> {
+    const userId = session.userId || 'anonymous';
+    const attempts: string[] = [];
+    if (session.cartId && !(looksLikeGuid(session.cartId) && !isAnonymousUser(userId))) {
+        attempts.push(session.cartId);
+    }
+    if (!isAnonymousUser(userId)) {
+        attempts.push('current');
+    }
+    const seen = new Set<string>();
+    for (const cartId of attempts) {
+        if (seen.has(cartId)) {
+            continue;
+        }
+        seen.add(cartId);
+        try {
+            const cart = await commerceGetCart({ ...session, cartId });
+            const id = cartIdFrom(cart, userId) || cartId;
+            return { session: { ...session, cartId: id }, cart };
+        } catch (error) {
+            if (!isCartNotFoundError(error)) {
+                throw error;
+            }
+        }
+    }
+    const cart = await commerceCreateCart(session);
+    const id = cartIdFrom(cart, userId) || (isAnonymousUser(userId) ? undefined : 'current');
+    if (!id) {
+        throw new Error('OCC create cart returned no cart id');
+    }
+    return { session: { ...session, cartId: id }, cart };
+}
+
+export function money(node: unknown): string {
+    if (typeof node === 'number' && Number.isFinite(node)) {
+        return `S$${node.toFixed(2)}`;
+    }
+    if (typeof node === 'string' && node.trim()) {
+        return node.trim();
+    }
+    if (!node || typeof node !== 'object') {
+        return '—';
+    }
+    const value = node as { formattedValue?: string; value?: number };
+    if (value.formattedValue) {
+        return value.formattedValue;
+    }
+    if (typeof value.value === 'number') {
+        return `S$${value.value.toFixed(2)}`;
+    }
+    return '—';
+}
+
+export function priceValue(node: unknown): number {
+    if (typeof node === 'number' && Number.isFinite(node)) {
+        return node;
+    }
+    if (!node || typeof node !== 'object') {
+        return 0;
+    }
+    const value = (node as { value?: number }).value;
+    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+export function moneyNeg(node: unknown): string {
+    const formatted = money(node);
+    if (formatted === '—' || formatted.startsWith('-')) {
+        return formatted;
+    }
+    return `-${formatted}`;
+}
+
+function discountMagnitude(node: unknown): number {
+    const n = Math.abs(priceValue(node));
+    if (n > 0) {
+        return n;
+    }
+    const text = typeof node === 'string'
+        ? node
+        : node && typeof node === 'object'
+            ? String((node as Money).formattedValue || '')
+            : '';
+    const parsed = Number(String(text).replace(/[^0-9.-]/g, ''));
+    return Number.isFinite(parsed) ? Math.abs(parsed) : 0;
+}
+
+function firstDiscountMoney(...nodes: unknown[]): unknown {
+    for (const node of nodes) {
+        if (discountMagnitude(node) > 0) {
+            return node;
+        }
+    }
+    return undefined;
+}
+
+function sumDiscountNodes(rows: unknown[], key: string): number {
+    let sum = 0;
+    for (const row of rows) {
+        if (!row || typeof row !== 'object') {
+            continue;
+        }
+        sum += Math.abs(priceValue((row as Record<string, unknown>)[key]));
+    }
+    return sum;
+}
+
+/** Tenant / merchant line discount (not CR or Skytrax). */
+export function orderTenantDiscount(order: Record<string, unknown> | null | undefined): unknown {
+    if (!order) {
+        return undefined;
+    }
+    const direct = firstDiscountMoney(
+        order.tenantDiscount,
+        order.totalTenantDiscount,
+        order.tenantDiscountAmount,
+        order.tenantDiscountValue,
+        order.entryLevelDiscount,
+        order.totalEntryLevelDiscount
+    );
+    if (direct !== undefined) {
+        return direct;
+    }
+    const fromEntries = sumDiscountNodes(
+        Array.isArray(order.entries) ? order.entries : [],
+        'tenantDiscount'
+    );
+    if (fromEntries > 0) {
+        return fromEntries;
+    }
+    const consignments = Array.isArray(order.consignments) ? order.consignments as Array<Record<string, unknown>> : [];
+    let fromConsignments = 0;
+    for (const consignment of consignments) {
+        fromConsignments += Math.abs(priceValue(consignment.tenantDiscount));
+        const nested = Array.isArray(consignment.entries)
+            ? consignment.entries
+            : Array.isArray(consignment.consignmentEntries)
+                ? consignment.consignmentEntries
+                : [];
+        fromConsignments += sumDiscountNodes(
+            nested.map(row => {
+                const item = row as Record<string, unknown>;
+                return (item.orderEntry as Record<string, unknown> | undefined) || item;
+            }),
+            'tenantDiscount'
+        );
+    }
+    if (fromConsignments > 0) {
+        return fromConsignments;
+    }
+    const sub = priceValue(order.subTotal);
+    const net = priceValue(order.netTotal);
+    const gap = Math.round((sub - net) * 100) / 100;
+    if (sub > 0 && net > 0 && gap > 0.009) {
+        return gap;
+    }
+    return firstDiscountMoney(order.productDiscounts);
+}
+
+export function orderTenantDiscountAmount(order: Record<string, unknown> | null | undefined): number {
+    return discountMagnitude(orderTenantDiscount(order));
+}
+
+export function appliedVouchers(cart: Record<string, unknown> | null | undefined): AppliedVoucher[] {
+    const list = cart?.appliedVouchers;
+    return Array.isArray(list) ? list as AppliedVoucher[] : [];
+}
+
+export function voucherCodeOf(voucher: AppliedVoucher): string {
+    return String(voucher.voucherCode || voucher.code || '').trim();
+}
+
+export function voucherDiscount(voucher: AppliedVoucher, cart: Record<string, unknown> | null | undefined): unknown {
+    if (priceValue(voucher.appliedValue) > 0 || voucher.appliedValue?.formattedValue) {
+        return voucher.appliedValue;
+    }
+    if (voucher.valueFormatted) {
+        return voucher.valueFormatted;
+    }
+    if (typeof voucher.value === 'number' && voucher.value > 0) {
+        return voucher.value;
+    }
+    if (priceValue(cart?.orderDiscounts) > 0 || (cart?.orderDiscounts as Money | undefined)?.formattedValue) {
+        return cart?.orderDiscounts;
+    }
+    if (priceValue(cart?.totalDiscounts) > 0 || (cart?.totalDiscounts as Money | undefined)?.formattedValue) {
+        return cart?.totalDiscounts;
+    }
+    return undefined;
+}
+
+export function cartItemCount(cart: Record<string, unknown> | null | undefined): number {
+    return Number(cart?.totalItems || cart?.totalUnitCount || asEntries(cart).length || 0);
+}
+
+export function collectOffers(product: ProductHit | Record<string, unknown> | null | undefined): CagOffer[] {
+    if (!product) {
+        return [];
+    }
+    const found: CagOffer[] = [];
+    const push = (offers?: CagOffer[]) => {
+        if (Array.isArray(offers)) {
+            found.push(...offers.filter(offer => offer?.code));
+        }
+    };
+    const node = product as ProductHit;
+    push(node.offers);
+    for (const variant of node.variantOptions || []) {
+        push(variant.offers);
+        for (const nested of variant.variant || []) {
+            push(nested.offers);
+        }
+    }
+    return found;
+}
+
+export function offerChannels(offer: CagOffer): string[] {
+    const channels = (offer.channelPrices || [])
+        .map(price => price.channelCode)
+        .filter((code): code is string => Boolean(code));
+    return Array.from(new Set(channels));
+}
+
+export function loadShopperMode(): ShopperMode {
+    return localStorage.getItem(COMMERCE_MODE_KEY) === 'nonTraveller' ? 'nonTraveller' : 'traveller';
+}
+
+export function saveShopperMode(mode: ShopperMode) {
+    localStorage.setItem(COMMERCE_MODE_KEY, mode);
+}
+
+export function checkoutTypesForMode(mode: ShopperMode): CheckoutType[] {
+    return mode === 'traveller' ? [...TRAVELLER_POINTS] : [...NON_TRAVELLER_POINTS];
+}
+
+export function defaultCheckoutType(mode: ShopperMode): CheckoutType {
+    return checkoutTypesForMode(mode)[0];
+}
+
+export function asProduct(payload: unknown): ProductHit | null {
+    const root = asRecord(payload);
+    if (!root) {
+        return null;
+    }
+    if (typeof root.code === 'string') {
+        return root as ProductHit;
+    }
+    const nested = asRecord(root.product);
+    if (nested && typeof nested.code === 'string') {
+        return nested as ProductHit;
+    }
+    return root as ProductHit;
+}
+
+function qualifierLabel(node: ProductVariant | undefined, fallback: string): string {
+    const values = (node?.variantOptionQualifiers || []).map(item => item.value).filter(Boolean);
+    if (values.length) {
+        return values.join(' / ');
+    }
+    if (node?.saleMeasureType) {
+        return node.saleMeasureType;
+    }
+    return fallback;
+}
+
+export type VariantLeaf = {
+    code: string;
+    label: string;
+    images?: ProductImage[];
+    offers: CagOffer[];
+};
+
+export function collectVariantLeaves(product: ProductHit | null | undefined): VariantLeaf[] {
+    if (!product) {
+        return [];
+    }
+    const leaves: VariantLeaf[] = [];
+    if (product.offers?.length) {
+        leaves.push({
+            code: product.code,
+            label: product.name || product.code,
+            images: product.images,
+            offers: product.offers
+        });
+    }
+    for (const option of product.variantOptions || []) {
+        if (option.offers?.length) {
+            leaves.push({
+                code: option.code || product.code,
+                label: qualifierLabel(option, option.code || 'variant'),
+                images: option.images || product.images,
+                offers: option.offers
+            });
+        }
+        for (const nested of option.variant || []) {
+            if (nested.offers?.length) {
+                leaves.push({
+                    code: nested.code || option.code || product.code,
+                    label: qualifierLabel(nested, nested.code || 'variant'),
+                    images: nested.images || option.images || product.images,
+                    offers: nested.offers
+                });
+            }
+        }
+    }
+    return leaves;
+}
+
+export function offersForMode(offers: CagOffer[], mode: ShopperMode): CagOffer[] {
+    const allowed = new Set<string>(checkoutTypesForMode(mode));
+    return offers.filter(offer => {
+        const channels = offerChannels(offer);
+        return channels.length === 0 || channels.some(channel => allowed.has(channel));
+    });
+}
+
+export function channelsForMode(offers: CagOffer[], mode: ShopperMode): CheckoutType[] {
+    const allowed = checkoutTypesForMode(mode);
+    const present = new Set(offers.flatMap(offer => offerChannels(offer)));
+    const matched = allowed.filter(type => present.size === 0 || present.has(type));
+    return matched.length ? matched : allowed;
+}
+
+export function channelPrice(offer: CagOffer | undefined, checkoutType: string): ChannelPrice | undefined {
+    return (offer?.channelPrices || []).find(channel => channel.channelCode === checkoutType);
+}
+
+export function sgdMoney(map: unknown): Money | undefined {
+    if (!map) {
+        return undefined;
+    }
+    if (typeof map === 'object' && !Array.isArray(map)) {
+        const moneyNode = map as Money;
+        if (moneyNode.formattedValue || typeof moneyNode.value === 'number') {
+            return moneyNode;
+        }
+    }
+    if (!Array.isArray(map)) {
+        return undefined;
+    }
+    const rows = map as CurrencyRow[];
+    const sgd = rows.find(row => row.key === 'SGD' || row.value?.currencyIso === 'SGD');
+    return sgd?.value || rows[0]?.value;
+}
+
+export function remainingStock(offer: CagOffer | undefined): number | null {
+    const qty = offer?.quantity ?? offer?.shopTogetherAvailableQuantity;
+    return typeof qty === 'number' && qty >= 0 ? qty : null;
+}
+
+export function productGallery(product: ProductHit | null | undefined, extra?: ProductImage[]): string[] {
+    const urls: string[] = [];
+    const push = (url?: string) => {
+        const abs = absUrl(url || '');
+        if (abs && !urls.includes(abs)) {
+            urls.push(abs);
+        }
+    };
+    extra?.forEach(image => push(image.url));
+    product?.images?.forEach(image => push(image.url));
+    push(product?.imageUrl);
+    return urls;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return undefined;
+    }
+    return value as Record<string, unknown>;
+}
+
+export function searchPage(payload: Record<string, unknown> | null | undefined): Record<string, unknown> {
+    const root = payload || {};
+    if (Array.isArray(root.products) || Array.isArray(root.facets) || asRecord(root.pagination)) {
+        return root;
+    }
+    const nested = asRecord(root.productCategorySearchPage)
+        || asRecord(root.searchPage)
+        || asRecord(root.data);
+    if (nested && (Array.isArray(nested.products) || Array.isArray(nested.facets) || asRecord(nested.pagination))) {
+        return nested;
+    }
+    return root;
+}
+
+export function asProducts(payload: Record<string, unknown> | null | undefined): ProductHit[] {
+    const products = searchPage(payload).products;
+    return Array.isArray(products) ? products as ProductHit[] : [];
+}
+
+export function asFacets(payload: Record<string, unknown> | null | undefined): SearchFacet[] {
+    const facets = searchPage(payload).facets;
+    return Array.isArray(facets) ? facets as SearchFacet[] : [];
+}
+
+function positiveInt(value: unknown): number | null {
+    const rank = Number(value);
+    return Number.isFinite(rank) && rank > 0 ? Math.trunc(rank) : null;
+}
+
+export function productSequence(product: { sequence?: unknown } | null | undefined): number | null {
+    return positiveInt(product?.sequence);
+}
+
+export function productRanking(product: { ranking?: ProductRanking | null } | null | undefined): ProductRanking | null {
+    const ranking = product?.ranking;
+    if (!ranking || typeof ranking !== 'object') {
+        return null;
+    }
+    const rank = positiveInt(ranking.rank);
+    if (rank == null) {
+        return null;
+    }
+    return { ...ranking, rank };
+}
+
+export function rankingChartLabel(ranking: ProductRanking | null | undefined): string {
+    if (!ranking?.rank) {
+        return '';
+    }
+    const name = String(ranking.categoryName || ranking.categoryId || '').trim();
+    return name ? `Selected for ${name} ranking · #${ranking.rank}` : `Selected for ranking · #${ranking.rank}`;
+}
+
+export function rankingCompactLabel(ranking: ProductRanking | null | undefined): string {
+    if (!ranking?.rank) {
+        return '';
+    }
+    const name = String(ranking.categoryName || ranking.categoryId || '').trim();
+    return name ? `${name} · #${ranking.rank}` : `#${ranking.rank}`;
+}
+
+export function productImage(product: ProductHit | null | undefined): string {
+    if (!product) {
+        return '';
+    }
+    if (product.imageUrl) {
+        return absUrl(product.imageUrl);
+    }
+    const images = product.images || [];
+    const preferred = images.find(image => /product|thumbnail|zoom|cartIcon/i.test(String((image as { format?: string }).format || '')))
+        || images[0];
+    return absUrl(preferred?.url || '');
+}
+
+function absUrl(url: string): string {
+    if (!url) {
+        return '';
+    }
+    if (url.startsWith('//')) {
+        return `https:${url}`;
+    }
+    return url;
+}
+
+export type SolrQueryTerm = { key: string; value: string };
+
+export type ParsedSolrQuery = {
+    text: string;
+    sort: string;
+    terms: SolrQueryTerm[];
+};
+
+export function parseSolrQuery(query: string): ParsedSolrQuery {
+    const parts = String(query || '').split(':');
+    const terms: SolrQueryTerm[] = [];
+    for (let i = 2; i < parts.length; i += 2) {
+        const key = parts[i] || '';
+        if (!key) {
+            continue;
+        }
+        terms.push({ key, value: parts[i + 1] ?? '' });
+    }
+    return {
+        text: parts[0] ?? '',
+        sort: parts.length > 1 ? parts[1] : '',
+        terms
+    };
+}
+
+export function serializeSolrQuery(parsed: ParsedSolrQuery): string {
+    const pairs = parsed.terms.map(term => `${term.key}:${term.value}`).join(':');
+    const head = `${parsed.text}:${parsed.sort}`;
+    return pairs ? `${head}:${pairs}` : head;
+}
+
+export function normalizeCategoryPath(code: string): string {
+    const trimmed = String(code || '').trim();
+    if (!trimmed) {
+        return '';
+    }
+    return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+export function categoryL1Path(path: string): string {
+    const normalized = normalizeCategoryPath(path);
+    const segments = normalized.split('/').filter(Boolean);
+    return segments.length ? `/${segments[0]}` : normalized;
+}
+
+export function categoryFacetValues(query: string): string[] {
+    return parseSolrQuery(query).terms
+        .filter(term => term.key === 'cagCategory' && term.value)
+        .map(term => normalizeCategoryPath(term.value));
+}
+
+export function isCategoryFacetSelected(query: string, code: string): boolean {
+    const path = normalizeCategoryPath(code);
+    return categoryFacetValues(query).includes(path);
+}
+
+function withCategoryPaths(query: string, paths: string[]): string {
+    const parsed = parseSolrQuery(query);
+    const others = parsed.terms.filter(term => term.key !== 'cagCategory');
+    const unique: string[] = [];
+    for (const raw of paths) {
+        const path = normalizeCategoryPath(raw);
+        if (!path || unique.includes(path)) {
+            continue;
+        }
+        unique.push(path);
+    }
+    return serializeSolrQuery({
+        ...parsed,
+        terms: [...others, ...unique.map(value => ({ key: 'cagCategory', value }))]
+    });
+}
+
+/** UAT PLP: L1 path plus the selected leaf, e.g. /electronics + /electronics/audio/audio-earphones. */
+export function toggleCategoryFacet(query: string, categoryCode: string): string {
+    const path = normalizeCategoryPath(categoryCode);
+    if (!path) {
+        return query;
+    }
+    const selected = categoryFacetValues(query);
+    if (selected.includes(path)) {
+        if (path === categoryL1Path(path)) {
+            return withCategoryPaths(query, []);
+        }
+        return withCategoryPaths(query, selected.filter(value => value !== path && value === categoryL1Path(path)));
+    }
+    const l1 = categoryL1Path(path);
+    return withCategoryPaths(query, l1 && l1 !== path ? [l1, path] : [path]);
+}
+
+export function normalizeOccSearchQuery(query: string): string {
+    const parsed = parseSolrQuery(query);
+    const others = parsed.terms.filter(term => term.key !== 'cagCategory');
+    const unique: string[] = [];
+    for (const term of parsed.terms) {
+        if (term.key !== 'cagCategory' || !term.value) {
+            continue;
+        }
+        const path = normalizeCategoryPath(term.value);
+        const l1 = categoryL1Path(path);
+        if (l1 && !unique.includes(l1)) {
+            unique.push(l1);
+        }
+        if (!unique.includes(path)) {
+            unique.push(path);
+        }
+    }
+    return serializeSolrQuery({
+        ...parsed,
+        terms: [...others, ...unique.map(value => ({ key: 'cagCategory', value }))]
+    });
+}
+
+export function collectionPointQuery(mode: ShopperMode): string {
+    const points = mode === 'traveller' ? TRAVELLER_POINTS : NON_TRAVELLER_POINTS;
+    return points.map(point => `:cagCollectionPoint:${point}`).join('');
+}
+
+export function defaultSearchQuery(mode: ShopperMode): string {
+    return `:${collectionPointQuery(mode)}`;
+}
+
+export function termSearchQuery(term: string, mode: ShopperMode): string {
+    const trimmed = term.trim();
+    if (!trimmed) {
+        return defaultSearchQuery(mode);
+    }
+    if (trimmed.includes(':cagCollectionPoint:') || trimmed.startsWith(':') || trimmed.includes('::')) {
+        return normalizeOccSearchQuery(trimmed);
+    }
+    return `${trimmed}:${collectionPointQuery(mode)}`;
+}
+
+export function facetQueryValue(value: FacetValue | undefined): string | undefined {
+    return value?.query?.query?.value;
+}
+
+export function appendFacet(query: string, facetCode: string, valueCode: string): string {
+    if (facetCode === 'cagCategory') {
+        return toggleCategoryFacet(query, valueCode);
+    }
+    const token = `:${facetCode}:${valueCode}`;
+    if (query.includes(token)) {
+        return query.replace(token, '');
+    }
+    return `${query}${token}`;
+}
+
+export async function resolveOffer(session: CommerceSession, raw: string): Promise<{ offerCode: string; product?: ProductHit; offers: CagOffer[] }> {
+    const query = raw.trim();
+    if (!query) {
+        throw new Error('Enter an offer_ code or MP / keyword');
+    }
+    if (/^offer_/i.test(query)) {
+        return { offerCode: query, offers: [{ code: query }] };
+    }
+    const search = await commerceSearch(session, query);
+    const products = asProducts(search);
+    let product = products[0];
+    let offers = collectOffers(product);
+    if ((!product || offers.length === 0) && /^mp/i.test(query)) {
+        product = await commerceProduct(session, query);
+        offers = collectOffers(product);
+    }
+    const offerCode = offers[0]?.code;
+    if (!offerCode) {
+        throw new Error(`No offer on search for "${query}". Use an offer_ code from Postman (UAT example offer_23136).`);
+    }
+    return { offerCode, product, offers };
+}
+
+export type CartEntry = {
+    entryNumber?: number;
+    quantity?: number;
+    shippedQuantity?: number;
+    checkoutType?: string;
+    offerId?: string;
+    merchant?: string;
+    selected?: boolean;
+    pwp?: boolean;
+    gstAbsorbed?: boolean;
+    bcrsEntry?: boolean;
+    bcrsAmount?: Money;
+    originPrice?: Money;
+    basePrice?: Money;
+    totalPrice?: Money;
+    tenantDiscount?: Money | number;
+    cagDiscount?: Money | number;
+    promoDiscount?: Money | number;
+    status?: string;
+    statusDisplay?: string;
+    originalQuantity?: number;
+    cancelledQuantity?: number;
+    quantityCancelled?: number;
+    product?: ProductHit;
+};
+
+export type CartShopGroup = {
+    merchant?: string;
+    merchantId?: string;
+    totalItems?: number;
+    subTotal?: Money;
+    orderEntries?: CartEntry[];
+};
+
+export type CartGroup = {
+    checkoutType?: string;
+    collectionPoint?: {
+        earliestCollectionDate?: string;
+        earliestCollectionTimeSlot?: string;
+        name?: string;
+        code?: string;
+        address?: string;
+        formattedAddress?: string;
+        displayName?: string;
+        mapUrl?: string;
+        availableTimeSlots?: Array<{ code?: string; name?: string; startTime?: string; endTime?: string }>;
+    };
+    entryGroups?: CartShopGroup[];
+};
+
+export type PwpOffer = {
+    code?: string;
+    id?: string;
+    brandName?: string;
+    productName?: string;
+    productCode?: string;
+    imageUrl?: string;
+    inStock?: boolean;
+    moreOptions?: boolean;
+    price?: Money;
+    addedQuantity?: number;
+    quantity?: number;
+};
+
+export type PurchaseWithPurchase = {
+    code?: string;
+    name?: string;
+    description?: string;
+    type?: string;
+    minimumSpendMet?: boolean;
+    minimumSpend?: Money;
+    maxRedemptions?: number;
+    totalAddedQuantity?: number;
+    pwpOffers?: PwpOffer[];
+    collectionType?: {
+        traveller?: { arrival?: boolean; departure?: boolean; sgDelivery?: boolean };
+        nonTraveller?: { homeNonTraveller?: boolean; landSidePickup?: boolean; changiConnectDelivery?: boolean };
+    };
+};
+
+export function asCart(payload: Record<string, unknown> | null | undefined): Record<string, unknown> {
+    const root = payload || {};
+    if (Array.isArray(root.cartGroups) || Array.isArray(root.entries) || root.totalPrice || Array.isArray(root.purchaseWithPurchases)) {
+        return root;
+    }
+    return asRecord(root.cart) || root;
+}
+
+export function asCartGroups(cart: Record<string, unknown> | null | undefined): CartGroup[] {
+    const groups = asCart(cart).cartGroups;
+    return Array.isArray(groups) ? groups as CartGroup[] : [];
+}
+
+export function asPwps(cart: Record<string, unknown> | null | undefined): PurchaseWithPurchase[] {
+    const list = asCart(cart).purchaseWithPurchases;
+    return Array.isArray(list) ? list as PurchaseWithPurchase[] : [];
+}
+
+export function asEntries(cart: Record<string, unknown> | null | undefined): CartEntry[] {
+    const root = asCart(cart);
+    const fromGroups: CartEntry[] = [];
+    for (const group of asCartGroups(root)) {
+        for (const shop of group.entryGroups || []) {
+            for (const entry of shop.orderEntries || []) {
+                fromGroups.push({
+                    ...entry,
+                    checkoutType: entry.checkoutType || group.checkoutType,
+                    merchant: entry.merchant || shop.merchant
+                });
+            }
+        }
+    }
+    if (fromGroups.length) {
+        return fromGroups;
+    }
+    return Array.isArray(root.entries) ? root.entries as CartEntry[] : [];
+}
+
+export function cartGroupTitle(group: CartGroup): string {
+    switch (group.checkoutType) {
+        case 'ARRIVAL':
+            return 'Arrival Collection';
+        case 'DEPARTURE':
+            return 'Departure Collection';
+        case 'HOMEDELIVERYTRAVELLER':
+        case 'HOMEDELIVERYNONTRAVELLER':
+            return 'Regular Delivery';
+        case 'LANDSIDE':
+            return group.collectionPoint?.name || 'Landside collection';
+        default:
+            return group.checkoutType || 'Cart';
+    }
+}
+
+export function pwpCheckoutType(pwp: PurchaseWithPurchase, cartTypes: string[], mode: ShopperMode): CheckoutType {
+    const allowed = new Set(cartTypes.length ? cartTypes : checkoutTypesForMode(mode));
+    const traveller = pwp.collectionType?.traveller;
+    const nonTraveller = pwp.collectionType?.nonTraveller;
+    const candidates: CheckoutType[] = mode === 'traveller'
+        ? [
+            ...(traveller?.arrival ? ['ARRIVAL' as const] : []),
+            ...(traveller?.departure ? ['DEPARTURE' as const] : []),
+            ...(traveller?.sgDelivery ? ['HOMEDELIVERYTRAVELLER' as const] : [])
+        ]
+        : [
+            ...(nonTraveller?.homeNonTraveller ? ['HOMEDELIVERYNONTRAVELLER' as const] : []),
+            ...(nonTraveller?.landSidePickup ? ['LANDSIDE' as const] : []),
+            ...(nonTraveller?.changiConnectDelivery ? ['HOMEDELIVERYNONTRAVELLER' as const] : [])
+        ];
+    return candidates.find(type => allowed.has(type)) || candidates[0] || defaultCheckoutType(mode);
+}
+
+export function pwpVisibleForMode(pwp: PurchaseWithPurchase, mode: ShopperMode): boolean {
+    const traveller = pwp.collectionType?.traveller;
+    const nonTraveller = pwp.collectionType?.nonTraveller;
+    if (mode === 'traveller') {
+        return Boolean(traveller?.arrival || traveller?.departure || traveller?.sgDelivery);
+    }
+    return Boolean(nonTraveller?.homeNonTraveller || nonTraveller?.landSidePickup || nonTraveller?.changiConnectDelivery);
+}
+
+export function asOrders(payload: Record<string, unknown> | null | undefined): Array<Record<string, unknown>> {
+    if (!payload) {
+        return [];
+    }
+    if (Array.isArray(payload.orders)) {
+        return payload.orders as Array<Record<string, unknown>>;
+    }
+    const nested = payload.orderHistoryList as Record<string, unknown> | undefined;
+    if (nested && Array.isArray(nested.orders)) {
+        return nested.orders as Array<Record<string, unknown>>;
+    }
+    return [];
+}
+
+export type OrderGroup = {
+    orderGroupCode?: string;
+    orderGroupName?: string;
+    orderGroupStatusDisplay?: string;
+    orderGroupStatus?: string;
+    consignmentStatus?: string;
+    collectionPoint?: string;
+    collectionDate?: string;
+    showClickAndCollectLocker?: boolean;
+    showCollectionPin?: boolean;
+    collectionPin?: string;
+};
+
+export type OrderImage = {
+    orderImageCode?: string;
+    orderImageURL?: string;
+};
+
+export function asOrderGroups(order: Record<string, unknown> | null | undefined): OrderGroup[] {
+    return Array.isArray(order?.orderGroups) ? order.orderGroups as OrderGroup[] : [];
+}
+
+export function asOrderImages(order: Record<string, unknown> | null | undefined): string[] {
+    const images = Array.isArray(order?.orderImage) ? order.orderImage as OrderImage[] : [];
+    return images.map(image => absUrl(image.orderImageURL || '')).filter(Boolean);
+}
+
+export function collectionGroupTitle(name: string | undefined): string {
+    switch (String(name || '').toUpperCase()) {
+        case 'ARRIVAL':
+            return 'Collection On Arrival';
+        case 'DEPARTURE':
+            return 'Collection At Departure';
+        case 'HOMEDELIVERYTRAVELLER':
+        case 'HOMEDELIVERYNONTRAVELLER':
+            return 'Regular Delivery';
+        case 'LANDSIDE':
+            return 'Collection at Landside';
+        default:
+            return name || 'Collection';
+    }
+}
+
+export function paymentMethodLabel(order: Record<string, unknown> | null | undefined): string {
+    const raw = String(order?.paymentOptionUsed || order?.paymentMode || '').trim();
+    const map: Record<string, string> = {
+        creditcard: 'Credit Card',
+        ATOME: 'Atome',
+        GRABPAY: 'GrabPay',
+        PAYNOW: 'PayNow',
+        GOOGLEPAY: 'Google Pay',
+        CHANGIPAY: 'Changi Pay',
+        SHOPBACK: 'Shopback',
+        WECHATPAY: 'WeChatPay',
+        ALIPAY: 'AliPay'
+    };
+    return map[raw] || raw || '—';
+}
+
+export function formatOrderDate(value: unknown, style: 'long' | 'short' = 'long'): string {
+    const raw = typeof value === 'string' ? value : '';
+    if (!raw) {
+        return '';
+    }
+    const date = new Date(raw.includes('T') ? raw : `${raw}T00:00:00`);
+    if (Number.isNaN(date.getTime())) {
+        return raw;
+    }
+    return style === 'short'
+        ? `${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${date.toLocaleDateString('en-GB', { weekday: 'short' })}`
+        : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+export function formatDeliverBy(value: unknown): string {
+    const short = formatOrderDate(value, 'short');
+    return short ? `Deliver by ${short}` : '';
+}
+
+export function moneyPlus(node: unknown): string {
+    const formatted = money(node);
+    if (formatted === '—' || formatted.startsWith('+') || formatted.startsWith('-')) {
+        return formatted;
+    }
+    return `+${formatted}`;
+}
+
+export type CancellationDetails = {
+    refundAmount?: number;
+    crAmount?: number;
+    formattedRefundAmount?: string;
+    formattedCrAmount?: string;
+    formattedRefundCrPoints?: number | string;
+    formattedSkyTraxVoucherAmount?: string;
+    formattedSkyTraxVoucherCount?: number;
+    date?: string;
+    refundDate?: string;
+};
+
+export function asCancellationDetails(order: Record<string, unknown> | null | undefined): CancellationDetails | null {
+    const details = asRecord(order?.cancellationDetails);
+    return details ? details as CancellationDetails : null;
+}
+
+export function refundCrPoints(order: Record<string, unknown> | null | undefined): number | string {
+    const raw = asCancellationDetails(order)?.formattedRefundCrPoints;
+    if (raw === undefined || raw === null || raw === '') {
+        return 0;
+    }
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return raw;
+    }
+    const text = String(raw).trim();
+    const numeric = Number(text.replace(/[^\d.-]/g, ''));
+    return Number.isFinite(numeric) ? numeric : text;
+}
+
+export function asDeliveryDetails(consignment: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+    return asRecord(consignment?.deliveryDetails) || null;
+}
+
+export function formatOrderAddress(address: Record<string, unknown> | null | undefined): {
+    name: string;
+    phone: string;
+    lines: string[];
+} {
+    if (!address) {
+        return { name: '', phone: '', lines: [] };
+    }
+    const name = [address.firstName, address.lastName].filter(Boolean).join(' ').trim();
+    const rawPhone = String(address.cellphone || address.phone || address.mobileNumber || '').trim();
+    const country = asRecord(address.country);
+    const countryName = String(country?.name || country?.isocode || address.country || '').trim();
+    const lines = [
+        [address.line1, address.line2].filter(Boolean).join(' ').trim(),
+        [address.town, address.district].filter(Boolean).join(' ').trim(),
+        [countryName, address.postalCode].filter(Boolean).join(' ').trim()
+    ].filter(Boolean);
+    return { name, phone: maskPhone(rawPhone), lines };
+}
+
+export function hasOrderCancellation(order: Record<string, unknown> | null | undefined): boolean {
+    if (asCancellationDetails(order)) {
+        return true;
+    }
+    const status = `${order?.status || ''} ${order?.statusDisplay || ''}`.toUpperCase();
+    if (status.includes('REFUND') || status.includes('CANCEL')) {
+        return true;
+    }
+    if (Number(order?.totalRefundUnitCount || 0) > 0) {
+        return true;
+    }
+    return orderConsignments(order).some(consignment =>
+        /refund|cancel/i.test(String(consignment.statusDisplay || consignment.status || ''))
+    );
+}
+
+function asQty(value: unknown): number {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function asQtyAllowZero(value: unknown): number {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+}
+
+function offerKey(entry: CartEntry | Record<string, unknown> | null | undefined): string {
+    if (!entry) {
+        return '';
+    }
+    const row = entry as Record<string, unknown>;
+    const offer = row.offer as { id?: string; code?: string } | undefined;
+    return String(row.offerId || offer?.id || offer?.code || '').replace(/^offer_/i, '').trim();
+}
+
+function productKey(entry: CartEntry | Record<string, unknown> | null | undefined): string {
+    if (!entry) {
+        return '';
+    }
+    const row = entry as Record<string, unknown>;
+    const product = row.product as { code?: string } | undefined;
+    return String(product?.code || row.productCode || '').trim().toLowerCase();
+}
+
+function sameOrderEntry(
+    left: CartEntry | Record<string, unknown> | null | undefined,
+    right: CartEntry | Record<string, unknown> | null | undefined
+): boolean {
+    if (!left || !right) {
+        return false;
+    }
+    const leftProduct = productKey(left);
+    const rightProduct = productKey(right);
+    if (leftProduct && rightProduct && leftProduct !== rightProduct) {
+        return false;
+    }
+    const leftNum = (left as CartEntry).entryNumber;
+    const rightNum = (right as CartEntry).entryNumber;
+    if (leftNum != null && rightNum != null && Number(leftNum) === Number(rightNum)) {
+        return true;
+    }
+    const leftOffer = offerKey(left);
+    const rightOffer = offerKey(right);
+    return Boolean(leftOffer && rightOffer && leftOffer === rightOffer);
+}
+
+export function cancelledQuantityOf(entry: CartEntry | Record<string, unknown> | null | undefined): number {
+    if (!entry) {
+        return 0;
+    }
+    const row = entry as Record<string, unknown>;
+    return asQtyAllowZero(
+        row.cancelledQuantity ?? row.quantityCancelled ?? row.cancelledQty ?? row.cancelQuantity ?? row.cancelledCount
+    );
+}
+
+export function originalQuantityOf(entry: CartEntry | Record<string, unknown> | null | undefined): number {
+    if (!entry) {
+        return 0;
+    }
+    const row = entry as Record<string, unknown>;
+    return asQty(row.originalQuantity) || asQty(row.quantity);
+}
+
+export function cancelledQuantityFromReturns(
+    order: Record<string, unknown> | null | undefined,
+    entry: CartEntry
+): number {
+    const requests = Array.isArray(order?.returnRequests)
+        ? order.returnRequests as Array<Record<string, unknown>>
+        : [];
+    let qty = 0;
+    for (const request of requests) {
+        const rows = Array.isArray(request.returnEntries)
+            ? request.returnEntries as Array<Record<string, unknown>>
+            : Array.isArray(request.entries)
+                ? request.entries as Array<Record<string, unknown>>
+                : [];
+        for (const row of rows) {
+            const orderEntry = (row.orderEntry as Record<string, unknown> | undefined) || row;
+            if (sameOrderEntry(orderEntry, entry) || sameOrderEntry(row, entry)) {
+                qty += asQtyAllowZero(
+                    row.expectedQuantity ?? row.receivedQuantity ?? row.quantity ?? row.cancelledQuantity
+                );
+            }
+        }
+    }
+    return qty;
+}
+
+export function enrichCartEntry(
+    entry: CartEntry,
+    order?: Record<string, unknown> | null,
+    consignment?: Record<string, unknown> | null
+): CartEntry {
+    const orderEntries = Array.isArray(order?.entries) ? order.entries as CartEntry[] : [];
+    const match = orderEntries.find(item => sameOrderEntry(item, entry));
+    const merged: CartEntry = match
+        ? {
+            ...match,
+            ...entry,
+            status: entry.status || match.status,
+            statusDisplay: entry.statusDisplay || match.statusDisplay,
+            quantity: entry.quantity ?? match.quantity,
+            originalQuantity: entry.originalQuantity ?? match.originalQuantity ?? match.quantity,
+            cancelledQuantity: cancelledQuantityOf(entry) || cancelledQuantityOf(match)
+        }
+        : { ...entry };
+    const original = originalQuantityOf(merged) || asQty(merged.quantity);
+    let cancelled = cancelledQuantityOf(merged) || cancelledQuantityFromReturns(order, merged);
+    if (cancelled < 1) {
+        cancelled = cancelledQuantityFromConsignment(merged, consignment, original);
+    }
+    return {
+        ...merged,
+        cancelledQuantity: cancelled,
+        originalQuantity: original
+    };
+}
+
+function remainingUnitsOf(consignment?: Record<string, unknown> | null): number | null {
+    if (!consignment) {
+        return null;
+    }
+    for (const key of ['totalSkuCount', 'totalItems', 'remainingQuantity', 'remainingQty'] as const) {
+        if (consignment[key] == null || consignment[key] === '') {
+            continue;
+        }
+        const value = Number(consignment[key]);
+        if (Number.isFinite(value) && value >= 0) {
+            return value;
+        }
+    }
+    return null;
+}
+
+function cancelledQuantityFromConsignment(
+    entry: CartEntry,
+    consignment: Record<string, unknown> | null | undefined,
+    original: number
+): number {
+    if (!consignment || original < 1) {
+        return 0;
+    }
+    const siblings = consignmentEntries(consignment);
+    if (siblings.length !== 1) {
+        return 0;
+    }
+    const remaining = remainingUnitsOf(consignment);
+    if (remaining == null || remaining >= original) {
+        return 0;
+    }
+    return original - remaining;
+}
+
+const LIVE_ENTRY_STATUS = /^(ready|waiting|processing|shipped|completed|open|live|ok|in.?progress)?$/i;
+
+export type EntryRefundHint = {
+    remainingCount?: number;
+    refundedCount?: number;
+    sectionLineCount?: number;
+    orderLineCount?: number;
+};
+
+export function entryRefundLabel(entry: CartEntry, consignmentStatus = '', hint: EntryRefundHint = {}): string {
+    const original = originalQuantityOf(entry) || asQty(entry.quantity);
+    const remainingHint = hint.remainingCount;
+    const remainingKnown = remainingHint != null && Number.isFinite(Number(remainingHint));
+    const remaining = remainingKnown ? asQtyAllowZero(remainingHint) : null;
+    const lines = asQty(hint.sectionLineCount) || 1;
+    let cancelled = cancelledQuantityOf(entry);
+    if (cancelled < 1 && lines === 1 && remaining != null && original > remaining) {
+        cancelled = original - remaining;
+    }
+    const ignoreCopiedLabel = cancelled < 1 && asQty(hint.orderLineCount) > 1;
+    const display = String(entry.statusDisplay || '').trim();
+    if (display && !LIVE_ENTRY_STATUS.test(display.replace(/_/g, ' ')) && !ignoreCopiedLabel) {
+        return display.replace(/_/g, ' ').toUpperCase();
+    }
+    const status = String(entry.status || '').toUpperCase();
+    if (!ignoreCopiedLabel) {
+        if (status === 'PARTIALLY_REFUNDED') {
+            return 'PARTIALLY REFUNDED';
+        }
+        if (status === 'REFUNDED') {
+            return 'REFUNDED';
+        }
+        if (status === 'PARTIALLY_CANCELLED') {
+            return 'PARTIALLY CANCELLED';
+        }
+        if (status === 'CANCELLED') {
+            return 'CANCELLED';
+        }
+    }
+    if (cancelled > 0 && original > cancelled) {
+        return 'PARTIALLY CANCELLED';
+    }
+    if (cancelled > 0 && original > 0 && cancelled >= original) {
+        const consignment = consignmentStatus.toUpperCase();
+        if (consignment.includes('REFUND')) {
+            return 'REFUNDED';
+        }
+        return 'CANCELLED';
+    }
+    const refunded = asQtyAllowZero(hint.refundedCount);
+    const orderLines = asQty(hint.orderLineCount);
+    if (refunded > 0 && orderLines === 1) {
+        if ((remaining ?? 0) > 0) {
+            return 'PARTIALLY CANCELLED';
+        }
+        return 'CANCELLED';
+    }
+    return '';
+}
+
+function maskPhone(phone: string): string {
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 8) {
+        return phone;
+    }
+    const prefix = digits.startsWith('65') ? '+65' : `+${digits.slice(0, digits.length - 8)}`;
+    return `${prefix} ****${digits.slice(-4)}`;
+}
+
+export function consignmentEntries(consignment: Record<string, unknown>): CartEntry[] {
+    const rows = Array.isArray(consignment.entries)
+        ? consignment.entries as Array<Record<string, unknown>>
+        : Array.isArray(consignment.consignmentEntries)
+            ? consignment.consignmentEntries as Array<Record<string, unknown>>
+            : [];
+    return rows.map(row => {
+        const nested = row.orderEntry as CartEntry | undefined;
+        if (nested && typeof nested === 'object') {
+            return {
+                ...nested,
+                quantity: Number(row.quantity ?? nested.quantity ?? 0) || nested.quantity,
+                shippedQuantity: Number(row.shippedQuantity ?? nested.shippedQuantity ?? 0) || nested.shippedQuantity,
+                offerId: nested.offerId || String(row.offerId || ''),
+                status: String(row.status || nested.status || ''),
+                statusDisplay: String(row.statusDisplay || nested.statusDisplay || ''),
+                originalQuantity: Number(row.originalQuantity ?? nested.originalQuantity ?? nested.quantity ?? 0) || nested.originalQuantity,
+                cancelledQuantity: cancelledQuantityOf(row) || cancelledQuantityOf(nested)
+            };
+        }
+        return row as CartEntry;
+    });
+}
+
+export function canCancelOrder(order: Record<string, unknown> | null | undefined): boolean {
+    return order?.cancelOrder === true;
+}
+
+export function entryOfferRef(entry: CartEntry | Record<string, unknown> | null | undefined): string {
+    if (!entry) {
+        return '';
+    }
+    const row = entry as Record<string, unknown>;
+    const offer = row.offer as { id?: string; code?: string } | undefined;
+    const raw = String(row.offerId || offer?.id || offer?.code || '').trim();
+    return raw.replace(/^offer_/i, '');
+}
+
+const CONSIGNMENT_PREFIX: Record<string, string> = {
+    ARRIVAL: 'A',
+    DEPARTURE: 'D',
+    HOMEDELIVERYTRAVELLER: 'H',
+    HOMEDELIVERYNONTRAVELLER: 'N',
+    LANDSIDE: 'L',
+    CHANGICONNECT: 'K'
+};
+
+export function consignmentCheckoutType(consignment: Record<string, unknown> | null | undefined): string {
+    return String(consignment?.checkoutType || consignment?.orderGroupName || '').trim();
+}
+
+export function consignmentCodeOf(consignment: Record<string, unknown> | null | undefined, orderCode = ''): string {
+    const raw = String(consignment?.code || consignment?.orderGroupCode || '').trim();
+    if (raw && raw !== orderCode) {
+        return raw;
+    }
+    const prefix = CONSIGNMENT_PREFIX[consignmentCheckoutType(consignment)];
+    if (prefix && orderCode) {
+        return `${prefix}${orderCode}`;
+    }
+    return raw;
+}
+
+export function middlewareEntityId(consignment: Record<string, unknown> | null | undefined, orderCode = ''): string {
+    return String(
+        consignment?.middlewareID
+        || consignment?.middleWareID
+        || consignment?.entityId
+        || consignmentCodeOf(consignment, orderCode)
+    ).trim();
+}
+
+function middlewareEnvelope(
+    consignment: Record<string, unknown>,
+    orderCode: string,
+    name: string,
+    attributes: Record<string, unknown>
+): Record<string, unknown> {
+    const entityRef = consignmentCodeOf(consignment, orderCode);
+    const entityId = middlewareEntityId(consignment, orderCode);
+    const entityStatus = String(consignment.status || consignment.entityStatus || 'ORDER_READY_TO_SHIP');
+    return {
+        id: entityId,
+        name,
+        accountId: 'CAGPROD',
+        retailerId: '1',
+        entityId,
+        entityRef,
+        entityType: 'ORDER',
+        entitySubtype: 'CC',
+        entityStatus,
+        type: 'NORMAL',
+        attributes,
+        meta: { simulation: false, models: [] },
+        trailLogs: [],
+        errorLogs: [],
+        rootEntityId: entityId,
+        rootEntityType: 'ORDER',
+        rootEntityRef: entityRef
+    };
+}
+
+export function buildMiddlewareCancelBody(input: {
+    orderCode: string;
+    consignment: Record<string, unknown>;
+    reason: string;
+    comment: string;
+}): Record<string, unknown> {
+    return middlewareEnvelope(input.consignment, input.orderCode, 'ORDER_CANCELLED', {
+        cancelReason: input.reason,
+        cancelComment: input.comment
+    });
+}
+
+export function buildMiddlewareReviseBody(input: {
+    orderCode: string;
+    consignment: Record<string, unknown>;
+    reason: string;
+    comment: string;
+    items: Array<{ item_ref: string; quantity: number }>;
+}): Record<string, unknown> {
+    const revisedItems = input.items.map(item => ({
+        item_ref: item.item_ref,
+        quantity: item.quantity,
+        revisionReason: input.reason,
+        comment: input.comment
+    }));
+    return middlewareEnvelope(input.consignment, input.orderCode, 'ORDER_REVISION', {
+        REVISED_ITEMS: revisedItems,
+        revisedItems,
+        cancelReason: input.reason,
+        cancelComment: input.comment
+    });
+}
+
+export function orderFromInspectorSnapshot(snapshot: {
+    code?: string;
+    status?: string;
+    consignments?: Array<{
+        code?: string;
+        status?: string;
+        checkoutType?: string;
+        middlewareID?: string;
+        entries?: Array<{
+            entryNumber?: number;
+            productCode?: string;
+            productName?: string;
+            offerId?: string;
+            merchant?: string;
+            quantity?: number;
+            consignmentQuantity?: number;
+            totalPrice?: number;
+        }>;
+    }>;
+} | null | undefined): Record<string, unknown> | null {
+    const code = String(snapshot?.code || '').trim();
+    if (!code) {
+        return null;
+    }
+    return {
+        code,
+        status: snapshot?.status,
+        consignments: (snapshot?.consignments || []).map(consignment => ({
+            code: consignment.code,
+            status: consignment.status,
+            checkoutType: consignment.checkoutType,
+            middlewareID: consignment.middlewareID,
+            entries: (consignment.entries || []).map(entry => ({
+                entryNumber: entry.entryNumber,
+                quantity: Number(entry.consignmentQuantity ?? entry.quantity ?? 0) || entry.quantity,
+                offerId: entry.offerId,
+                merchant: entry.merchant,
+                product: { code: entry.productCode, name: entry.productName },
+                totalPrice: { value: entry.totalPrice }
+            }))
+        }))
+    };
+}
+
+export function parseCreateMiraklWebhook(raw: string): { entityId: string; rootEntityRef: string } {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+        return { entityId: '', rootEntityRef: '' };
+    }
+    try {
+        const node = JSON.parse(trimmed) as Record<string, unknown>;
+        return createMiraklOrderBody(node);
+    } catch {
+        return { entityId: '', rootEntityRef: '' };
+    }
+}
+
+export function randomMiraklEntityId(): string {
+    return String(10000 + Math.floor(Math.random() * 90000));
+}
+
+export function createMiraklOrderBody(source: Record<string, unknown> | null | undefined): { entityId: string; rootEntityRef: string } {
+    const node = source && typeof source === 'object' ? source : {};
+    return {
+        entityId: asCode(node.entityId) || asCode(node.entity_id) || randomMiraklEntityId(),
+        rootEntityRef: asCode(node.rootEntityRef) || asCode(node.root_entity_ref) || asCode(node.entityRef) || asCode(node.consignmentCode)
+    };
+}
+
+export function orderDetailSections(order: Record<string, unknown> | null | undefined): Array<{
+    group: OrderGroup;
+    consignment?: Record<string, unknown>;
+    lineItems: CartEntry[];
+}> {
+    const consignments = orderConsignments(order);
+    if (consignments.length) {
+        return consignments.map(consignment => ({
+            group: {
+                orderGroupCode: String(consignment.code || order?.code || ''),
+                orderGroupName: String(consignment.checkoutType || ''),
+                orderGroupStatusDisplay: String(consignment.statusDisplay || consignment.status || ''),
+                showClickAndCollectLocker: Boolean(consignment.showClickAndCollectLocker),
+                collectionPin: String(consignment.collectionPin || ''),
+                showCollectionPin: Boolean(consignment.showCollectionPin)
+            },
+            consignment,
+            lineItems: consignmentEntries(consignment).map(item => enrichCartEntry(item, order, consignment))
+        }));
+    }
+    const groups = asOrderGroups(order);
+    const entries = Array.isArray(order?.entries) ? order.entries as CartEntry[] : [];
+    if (groups.length) {
+        return groups.map(group => ({
+            group,
+            lineItems: entries
+                .filter(entry => String(entry.checkoutType || '').toUpperCase() === String(group.orderGroupName || '').toUpperCase())
+                .map(item => enrichCartEntry(item, order))
+        }));
+    }
+    return [{
+        group: {
+            orderGroupName: 'ITEMS',
+            orderGroupCode: String(order?.code || ''),
+            orderGroupStatusDisplay: String(order?.statusDisplay || order?.status || '')
+        },
+        lineItems: entries.map(item => enrichCartEntry(item, order))
+    }];
+}
+
+export function orderConsignments(order: Record<string, unknown> | null | undefined): Array<Record<string, unknown>> {
+    const orderCode = String(order?.code || '');
+    const fromCons = Array.isArray(order?.consignments) ? order.consignments as Array<Record<string, unknown>> : [];
+    if (fromCons.length) {
+        return fromCons.map(consignment => ({
+            ...consignment,
+            code: consignmentCodeOf(consignment, orderCode)
+        }));
+    }
+    return asOrderGroups(order)
+        .filter(group => group.orderGroupCode)
+        .map(group => ({
+            code: consignmentCodeOf({ code: group.orderGroupCode, checkoutType: group.orderGroupName }, orderCode),
+            checkoutType: group.orderGroupName,
+            status: group.orderGroupStatusDisplay || group.orderGroupStatus,
+            statusDisplay: group.orderGroupStatusDisplay
+        }));
+}
+
+export function cartCheckoutTypes(cart: Record<string, unknown> | null | undefined): string[] {
+    return Array.from(new Set(asEntries(cart).map(entry => entry.checkoutType).filter((type): type is string => Boolean(type))));
+}
+
+export function needsFlight(types: string[]): boolean {
+    return types.some(type => type === 'ARRIVAL' || type === 'DEPARTURE' || type === 'HOMEDELIVERYTRAVELLER');
+}
+
+export function needsArrival(types: string[]): boolean {
+    return types.includes('ARRIVAL') || types.includes('HOMEDELIVERYTRAVELLER');
+}
+
+export function needsDeparture(types: string[]): boolean {
+    return types.includes('DEPARTURE');
+}
+
+export function needsHomeDelivery(types: string[]): boolean {
+    return types.some(type => type.startsWith('HOMEDELIVERY'));
+}
+
+export function needsLandside(types: string[]): boolean {
+    return types.includes('LANDSIDE');
+}
+
+export type DeliverySlot = {
+    code?: string;
+    name?: string;
+    active?: boolean;
+};
+
+export type DeliveryDetail = {
+    code?: string;
+    name?: string;
+    locker?: boolean;
+    latestDeliveryDate?: string;
+    earliestDeliveryDate?: string;
+    availableDeliverySlots?: DeliverySlot[];
+    price?: Money;
+    deliveryCost?: Money;
+    preselect?: boolean;
+};
+
+export type ShippingOption = {
+    code?: string;
+    deliveryDetails?: DeliveryDetail[];
+};
+
+export type SavedAddress = {
+    id?: string;
+    firstName?: string;
+    lastName?: string;
+    line1?: string;
+    line2?: string;
+    town?: string;
+    postalCode?: string;
+    phone?: string;
+    cellphone?: string;
+    defaultAddress?: boolean;
+    formattedAddress?: string;
+};
+
+export function asShippingOptions(payload: Record<string, unknown> | null | undefined): ShippingOption[] {
+    const list = payload?.shippingOptions;
+    if (!Array.isArray(list)) {
+        return [];
+    }
+    return list.map(raw => {
+        const option = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const fromList = Array.isArray(option.deliveryDetails) ? option.deliveryDetails as DeliveryDetail[] : [];
+        const fromOne = option.deliveryDetail && typeof option.deliveryDetail === 'object'
+            ? [option.deliveryDetail as DeliveryDetail]
+            : [];
+        const details = (fromList.length ? fromList : fromOne).map(detail => ({
+            ...detail,
+            code: asCode(detail.code) || detail.code,
+            price: detail.price || detail.deliveryCost
+        }));
+        return {
+            code: asCode(option.code) || undefined,
+            deliveryDetails: details
+        };
+    }).filter(option => option.code && (option.deliveryDetails || []).length > 0);
+}
+
+export function asCode(value: unknown): string {
+    if (value == null || value === '') {
+        return '';
+    }
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return String(value).trim();
+    }
+    if (typeof value === 'object' && !Array.isArray(value)) {
+        const node = value as Record<string, unknown>;
+        return asCode(node.code) || asCode(node.isocode);
+    }
+    return '';
+}
+
+export function asText(value: unknown): string {
+    if (value == null || value === '') {
+        return '';
+    }
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return String(value);
+    }
+    if (Array.isArray(value)) {
+        return value.map(asText).filter(Boolean).join(', ');
+    }
+    if (typeof value === 'object') {
+        const node = value as Record<string, unknown>;
+        if (typeof node.formattedAddress === 'string') {
+            return node.formattedAddress;
+        }
+        if (typeof node.formattedValue === 'string') {
+            return node.formattedValue;
+        }
+        if (typeof node.name === 'string') {
+            return node.name;
+        }
+        if (typeof node.line1 === 'string') {
+            return [node.line1, node.line2, node.town, node.postalCode].map(asText).filter(Boolean).join(', ');
+        }
+        if (node.number != null || node.value != null) {
+            return String(node.number ?? node.value);
+        }
+        if (typeof node.isocode === 'string') {
+            return node.isocode;
+        }
+    }
+    return '';
+}
+
+export function asAddresses(payload: unknown): SavedAddress[] {
+    if (!payload) {
+        return [];
+    }
+    let rows: unknown[] = [];
+    if (Array.isArray(payload)) {
+        rows = payload;
+    } else if (typeof payload === 'object') {
+        const node = payload as Record<string, unknown>;
+        if (Array.isArray(node.addresses)) {
+            rows = node.addresses;
+        } else if (node.addresses && typeof node.addresses === 'object') {
+            rows = [node.addresses];
+        } else {
+            const nested = node.addressList as Record<string, unknown> | undefined;
+            if (nested && Array.isArray(nested.addresses)) {
+                rows = nested.addresses;
+            } else if (node.id || node.firstName || node.formattedAddress) {
+                rows = [node];
+            }
+        }
+    }
+    return rows.map(row => {
+        const node = (row && typeof row === 'object' ? row : {}) as Record<string, unknown>;
+        return {
+            id: asText(node.id) || undefined,
+            firstName: asText(node.firstName),
+            lastName: asText(node.lastName),
+            line1: asText(node.line1) || asText(node.formattedAddress),
+            line2: asText(node.line2),
+            town: asText(node.town),
+            postalCode: asText(node.postalCode),
+            phone: asText(node.phone) || asText(node.cellphone),
+            cellphone: asText(node.cellphone),
+            defaultAddress: Boolean(node.defaultAddress),
+            formattedAddress: asText(node.formattedAddress)
+        };
+    }).filter(address => address.id || address.line1 || address.firstName);
+}
+
+export function firstActiveSlot(detail: DeliveryDetail | undefined): DeliverySlot | undefined {
+    return (detail?.availableDeliverySlots || []).find(slot => slot.active) || detail?.availableDeliverySlots?.[0];
+}
+
+export function buildShippingOptionsPayload(
+    options: ShippingOption[],
+    pick: { shippingCode?: string; detailCode?: string; deliveryDate?: string; deliverySlot?: string }
+): Array<{ code?: string; deliveryDetail: Record<string, unknown> }> {
+    const selectedCode = pick.shippingCode;
+    const source = selectedCode
+        ? options.filter(option => option.code === selectedCode)
+        : options;
+    const rows = (source.length ? source : options).map(option => {
+        const details = option.deliveryDetails || [];
+        const selected = details.find(detail => detail.code === pick.detailCode)
+            || details.find(detail => detail.preselect)
+            || details[0];
+        const usePick = option.code === pick.shippingCode && selected?.code === pick.detailCode;
+        const slot = usePick
+            ? (pick.deliverySlot || null)
+            : (firstActiveSlot(selected)?.code || null);
+        const occDate = (detail?: DeliveryDetail) =>
+            toOccLocalDateTime(detail?.earliestDeliveryDate || detail?.latestDeliveryDate);
+        const date = toOccLocalDateTime(usePick ? (pick.deliveryDate || occDate(selected)) : occDate(selected));
+        return {
+            code: option.code,
+            deliveryDetail: {
+                code: selected?.code,
+                deliveryDate: date,
+                ...(slot ? { deliverySlot: slot } : {})
+            }
+        };
+    }).filter(option => option.code && option.deliveryDetail.code && option.deliveryDetail.deliveryDate);
+    if (rows.length || !pick.shippingCode || !pick.detailCode) {
+        return rows;
+    }
+    const date = toOccLocalDateTime(pick.deliveryDate);
+    if (!date) {
+        return [];
+    }
+    return [{
+        code: pick.shippingCode,
+        deliveryDetail: {
+            code: pick.detailCode,
+            deliveryDate: date,
+            ...(pick.deliverySlot ? { deliverySlot: pick.deliverySlot } : {})
+        }
+    }];
+}
+
+export function ciamUidOf(session: CommerceSession | null | undefined): string {
+    return session?.ciamUid || session?.userId || '—';
+}
+
+export function isCiamLoggedIn(session: CommerceSession | null | undefined): boolean {
+    const userId = session?.userId;
+    return Boolean(session?.token && userId && userId !== 'anonymous');
+}
+
+export function guestTokenOf(session: CommerceSession | null | undefined): string {
+    if (!session) {
+        return '';
+    }
+    if (session.guestToken) {
+        return session.guestToken;
+    }
+    if (!isCiamLoggedIn(session)) {
+        return session.token || '';
+    }
+    return '';
+}
+
+export function userTokenOf(session: CommerceSession | null | undefined): string {
+    if (!session || !isCiamLoggedIn(session)) {
+        return '';
+    }
+    return session.userToken || session.token || '';
+}
+
+export const COMMERCE_PRODUCT_KEY = 'commerceSelectedProduct';
+export const COMMERCE_CHECKOUT_KEY = 'commerceCheckoutDraft';
+export const COMMERCE_MODE_KEY = 'commerceShopperMode';
+export const COMMERCE_FIELDS_KEY = 'commerceOccFields';
+export const CAG_PAYMENT_RESPONSE_KEY = 'cagPaymentResponse';
+export const CAG_PAYMENT_RAW_KEY = 'cagPaymentRaw';
+
+type CheckoutDraftFlight = {
+    flightNumber?: string;
+    scheduledTime?: string;
+    flightConfirmed?: boolean;
+};
+
+type CheckoutDraftDelivery = {
+    confirmed?: boolean;
+    addressId?: string;
+    shippingCode?: string;
+    detailCode?: string;
+    shippingOptions?: unknown[];
+};
+
+type CheckoutDraftLandside = {
+    confirmed?: boolean;
+    code?: string;
+    collectionDate?: string;
+    contactNumber?: string;
+};
+
+export type CheckoutCollectionDraft = {
+    arrival?: CheckoutDraftFlight;
+    departure?: CheckoutDraftFlight;
+    delivery?: CheckoutDraftDelivery;
+    landside?: CheckoutDraftLandside;
+};
+
+export function readCheckoutDraft(): CheckoutCollectionDraft {
+    try {
+        return JSON.parse(localStorage.getItem(COMMERCE_CHECKOUT_KEY) || '{}') as CheckoutCollectionDraft;
+    } catch {
+        return {};
+    }
+}
+
+function flightSaved(flight?: CheckoutDraftFlight): boolean {
+    return Boolean(flight?.flightConfirmed && String(flight.flightNumber || '').trim() && String(flight.scheduledTime || '').trim());
+}
+
+/** Missing Checkout 1 collection fields that must be saved before Checkout 2 / 3. */
+export function checkoutCollectionGaps(
+    cart: Record<string, unknown> | null | undefined,
+    draft: CheckoutCollectionDraft = readCheckoutDraft()
+): string[] {
+    const types = cartCheckoutTypes(cart);
+    const items = Number(cart?.totalItems || cart?.totalUnitCount || asEntries(cart).length || 0);
+    const missing: string[] = [];
+    if (!cart || items < 1) {
+        missing.push('cart items');
+    }
+    if (needsDeparture(types) && !flightSaved(draft.departure)) {
+        missing.push('departure flight');
+    }
+    if (needsArrival(types) && !flightSaved(draft.arrival)) {
+        missing.push('arrival flight');
+    }
+    if (needsHomeDelivery(types) && !(
+        draft.delivery?.confirmed
+        && String(draft.delivery.addressId || '').trim()
+        && Array.isArray(draft.delivery.shippingOptions)
+        && draft.delivery.shippingOptions.length > 0
+    )) {
+        missing.push('home delivery');
+    }
+    if (needsLandside(types) && !(
+        draft.landside?.confirmed
+        && String(draft.landside.code || '').trim()
+        && String(draft.landside.collectionDate || '').trim()
+        && String(draft.landside.contactNumber || '').trim()
+    )) {
+        missing.push('landside collection');
+    }
+    return missing;
+}
+
+export function checkoutBlockedMessage(gaps: string[]): string {
+    if (!gaps.length) {
+        return '';
+    }
+    if (gaps.includes('cart items') && gaps.length === 1) {
+        return 'Add items to the cart before the next page.';
+    }
+    const details = gaps.filter(item => item !== 'cart items');
+    if (!details.length) {
+        return 'Add items to the cart before the next page.';
+    }
+    return `Save ${details.join(', ')} before the next page.`;
+}
+
+export function productCodeOf(entry: { product?: ProductHit; offerId?: string } | null | undefined): string {
+    return String(entry?.product?.code || '').trim();
+}
+
+export function commercePdpPath(code: string): string {
+    return code ? `/commerce/pdp?code=${encodeURIComponent(code)}` : '';
+}
+
+export function rememberCommerceProduct(code: string) {
+    if (code) {
+        localStorage.setItem(COMMERCE_PRODUCT_KEY, code);
+    }
+}
+export { OCC_FIELDS, loadOccFields } from '../lib/hubEnv';
+export type { OccFields } from '../lib/hubEnv';
+

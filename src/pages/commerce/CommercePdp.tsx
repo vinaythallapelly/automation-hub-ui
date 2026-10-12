@@ -1,0 +1,389 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Minus, Plus } from 'lucide-react';
+import { toast } from '../../components/ui/Toast';
+import { useCommerceSession } from './CommerceSessionBar';
+import { CommerceFrame, ShopperModeToggle } from './CommerceFrame';
+import {
+    CagOffer,
+    CHECKOUT_HINTS,
+    CHECKOUT_LABELS,
+    COMMERCE_PRODUCT_KEY,
+    CheckoutType,
+    ProductHit,
+    asProduct,
+    cartIdFrom,
+    ensureCommerceCart,
+    isCartNotFoundError,
+    channelPrice,
+    channelsForMode,
+    collectVariantLeaves,
+    commerceAddEntry,
+    commerceProduct,
+    defaultCheckoutType,
+    loadOccFields,
+    loadShopperMode,
+    money,
+    offersForMode,
+    parseCommerceError,
+    productGallery,
+    productRanking,
+    remainingStock,
+    sgdMoney
+} from '../../api/commerceApi';
+import { HUB_FIELDS_CHANGED_EVENT, HUB_LANG_CHANGED_EVENT } from '../../lib/hubEnv';
+import { RankingPill } from './ProductRankMarks';
+
+function percentOff(price?: { value?: number }, origin?: { value?: number }): number | null {
+    if (typeof price?.value !== 'number' || typeof origin?.value !== 'number' || origin.value <= 0) {
+        return null;
+    }
+    if (origin.value <= price.value) {
+        return null;
+    }
+    return Math.round(((origin.value - price.value) / origin.value) * 100);
+}
+
+export const CommercePdp: React.FC = () => {
+    const hook = useCommerceSession();
+    const { session, setSession } = hook;
+    const navigate = useNavigate();
+    const [params] = useSearchParams();
+    const code = params.get('code') || localStorage.getItem(COMMERCE_PRODUCT_KEY) || '';
+    const [product, setProduct] = useState<ProductHit | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [fields, setFields] = useState(loadOccFields);
+    const [langTick, setLangTick] = useState(0);
+
+    useEffect(() => {
+        const onFields = () => setFields(loadOccFields());
+        const onLang = () => setLangTick(value => value + 1);
+        window.addEventListener(HUB_FIELDS_CHANGED_EVENT, onFields);
+        window.addEventListener(HUB_LANG_CHANGED_EVENT, onLang);
+        return () => {
+            window.removeEventListener(HUB_FIELDS_CHANGED_EVENT, onFields);
+            window.removeEventListener(HUB_LANG_CHANGED_EVENT, onLang);
+        };
+    }, []);
+    const [mode, setMode] = useState(loadShopperMode);
+    const [checkoutType, setCheckoutType] = useState<CheckoutType>(defaultCheckoutType(loadShopperMode()));
+    const [variantCode, setVariantCode] = useState('');
+    const [offerCode, setOfferCode] = useState('');
+    const [qty, setQty] = useState(1);
+    const [imageIndex, setImageIndex] = useState(0);
+
+    useEffect(() => {
+        if (!session || !code) {
+            return;
+        }
+        let cancelled = false;
+        setBusy(true);
+        commerceProduct(session, code, fields)
+            .then(data => {
+                if (cancelled) {
+                    return;
+                }
+                const parsed = asProduct(data);
+                setProduct(parsed);
+                const leaves = collectVariantLeaves(parsed);
+                setVariantCode(leaves[0]?.code || parsed?.code || code);
+                setOfferCode(leaves[0]?.offers[0]?.code || '');
+                setQty(1);
+                setImageIndex(0);
+                localStorage.setItem(COMMERCE_PRODUCT_KEY, code);
+            })
+            .catch(error => toast.error('PDP failed', parseCommerceError(error)))
+            .finally(() => { if (!cancelled) setBusy(false); });
+        return () => { cancelled = true; };
+    }, [session?.token, code, fields, langTick]);
+
+    const leaves = collectVariantLeaves(product);
+    const variant = leaves.find(leaf => leaf.code === variantCode) || leaves[0];
+    const modeOffers = offersForMode(variant?.offers || [], mode);
+    const types = channelsForMode(modeOffers, mode);
+    const selectedType = types.includes(checkoutType) ? checkoutType : types[0];
+    const typedOffers = modeOffers.filter(offer => {
+        const channels = (offer.channelPrices || []).map(channel => channel.channelCode);
+        return channels.length === 0 || channels.includes(selectedType);
+    });
+    const offer: CagOffer | undefined = typedOffers.find(item => item.code === offerCode) || typedOffers[0];
+    const channel = channelPrice(offer, selectedType);
+    const price = sgdMoney(channel?.price) || offer?.price || product?.price;
+    const origin = sgdMoney(channel?.originPrice) || offer?.originPrice || product?.originPrice;
+    const bcrsEligible = Boolean(offer?.eligibleForBcrs || product?.eligibleForBcrs);
+    const bcrs = sgdMoney(channel?.bcrsDepositAmount) || sgdMoney(offer?.bcrsDepositAmount);
+    const stock = remainingStock(offer);
+    const crPoints = channel?.rewardPoints ?? offer?.rewardPoints;
+    const images = productGallery(product, variant?.images);
+    const off = percentOff(price, origin);
+    const labels = offer?.potentialPromotionLabels || product?.potentialPromotionLabels || [];
+    const crumbs = (product?.categories || []).map(category => category.name).filter(Boolean);
+    const inStock = offer?.stockStatus !== 'outOfStock' && stock !== 0;
+    const maxQty = stock != null && stock > 0 ? stock : 99;
+
+    useEffect(() => {
+        if (selectedType && selectedType !== checkoutType) {
+            setCheckoutType(selectedType);
+        }
+    }, [selectedType, checkoutType]);
+
+    useEffect(() => {
+        if (offer?.code && offer.code !== offerCode) {
+            setOfferCode(offer.code);
+        }
+    }, [offer?.code, offerCode]);
+
+    useEffect(() => {
+        setQty(current => Math.min(Math.max(1, current), maxQty));
+    }, [maxQty, offer?.code]);
+
+    const gallery = images;
+    const activeImage = gallery[Math.min(imageIndex, Math.max(gallery.length - 1, 0))] || '';
+
+    const add = async () => {
+        if (!session || !offer) {
+            return;
+        }
+        if (!inStock) {
+            toast.error('Out of stock', offer.shopName || offer.code);
+            return;
+        }
+        setBusy(true);
+        try {
+            let current = (await ensureCommerceCart(session)).session;
+            setSession(current);
+            try {
+                const added = await commerceAddEntry(current, offer.code, qty, selectedType);
+                const cartId = cartIdFrom(added, current.userId);
+                if (cartId && cartId !== current.cartId) {
+                    current = { ...current, cartId };
+                    setSession(current);
+                }
+            } catch (error) {
+                if (!isCartNotFoundError(error)) {
+                    throw error;
+                }
+                current = (await ensureCommerceCart({ ...current, cartId: 'current' })).session;
+                setSession(current);
+                const added = await commerceAddEntry(current, offer.code, qty, selectedType);
+                const cartId = cartIdFrom(added, current.userId);
+                if (cartId) {
+                    current = { ...current, cartId };
+                    setSession(current);
+                }
+            }
+            toast.success('Added to cart', `${offer.code} × ${qty} / ${selectedType}`);
+            navigate('/commerce/cart');
+        } catch (error) {
+            toast.error('Add failed', parseCommerceError(error));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <CommerceFrame hook={hook} title="PDP" subtitle="GET .../products/{code}. Collection points follow Traveller / Non-traveller. Add uses offer code + checkoutType." requireLogin={false}>
+            <div className="space-y-4">
+                <ShopperModeToggle value={mode} onChange={next => {
+                    setMode(next);
+                    setCheckoutType(defaultCheckoutType(next));
+                    setQty(1);
+                }} />
+                {!code && <p className="text-xs text-muted-foreground">Open a product from Search first.</p>}
+                {busy && !product && <p className="text-xs text-muted-foreground">Loading product…</p>}
+                {product && (
+                    <div className="border rounded-xl bg-card p-5 space-y-5">
+                        {crumbs.length > 0 && (
+                            <p className="text-[11px] text-muted-foreground">{crumbs.join(' / ')}</p>
+                        )}
+                        <div className="grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-6">
+                            <div className="space-y-3">
+                                <div className="aspect-square rounded-xl border bg-muted overflow-hidden flex items-center justify-center">
+                                    {activeImage ? (
+                                        <img src={activeImage} alt={product.name || product.code} className="w-full h-full object-contain p-4" />
+                                    ) : (
+                                        <span className="text-xs text-muted-foreground">No image</span>
+                                    )}
+                                </div>
+                                {gallery.length > 1 && (
+                                    <div className="flex gap-2 overflow-x-auto">
+                                        {gallery.map((url, index) => (
+                                            <button
+                                                key={url}
+                                                type="button"
+                                                onClick={() => setImageIndex(index)}
+                                                className={`w-14 h-14 shrink-0 rounded-lg border bg-muted overflow-hidden ${index === imageIndex ? 'ring-2 ring-primary' : ''}`}
+                                            >
+                                                <img src={url} alt="" className="w-full h-full object-contain p-1" />
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="space-y-4">
+                                <div className="flex flex-wrap gap-1">
+                                    {off != null && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-rose-100 text-rose-700">{off}% Off</span>}
+                                    {product.newProduct && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-fuchsia-100 text-fuchsia-700">New</span>}
+                                    {product.exclusive && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-zinc-900 text-white">Exclusive</span>}
+                                    {product.promo && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-rose-100 text-rose-700">Promo</span>}
+                                    {product.sellingFast && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-100 text-amber-800">Selling Fast</span>}
+                                    {product.onlyFewLeft && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-50 text-amber-800">Only few left</span>}
+                                    {bcrsEligible && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-emerald-100 text-emerald-700">BCRS</span>}
+                                    {labels[0] && <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-rose-600 text-white">{labels[0]}</span>}
+                                </div>
+                                {product.manufacturer && (
+                                    <p className="text-[11px] font-bold uppercase tracking-wide text-rose-700">{product.manufacturer}</p>
+                                )}
+                                <div>
+                                    <h3 className="text-lg font-bold leading-snug">{product.name || product.code}</h3>
+                                    <p className="text-[11px] font-mono text-muted-foreground">{variant?.code || product.code}</p>
+                                </div>
+                                <RankingPill ranking={productRanking(product)} />
+                                {typeof crPoints === 'number' && crPoints > 0 && (
+                                    <p className="text-xs text-violet-700">Estimated CR Points: Earn {crPoints} Points</p>
+                                )}
+
+                                {leaves.length > 1 && (
+                                    <div className="space-y-1">
+                                        <span className="text-[10px] font-bold uppercase text-muted-foreground">Variant</span>
+                                        <div className="flex flex-wrap gap-2">
+                                            {leaves.map(leaf => (
+                                                <button
+                                                    key={leaf.code}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setVariantCode(leaf.code);
+                                                        setOfferCode(leaf.offers[0]?.code || '');
+                                                        setQty(1);
+                                                        setImageIndex(0);
+                                                    }}
+                                                    className={`px-2 py-1 text-[11px] rounded-lg border ${
+                                                        leaf.code === variant?.code ? 'bg-primary text-primary-foreground border-primary' : 'bg-background'
+                                                    }`}
+                                                >
+                                                    {leaf.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="space-y-2">
+                                    <span className="text-[10px] font-bold uppercase text-muted-foreground">Collection point</span>
+                                    <div className="grid sm:grid-cols-3 gap-2">
+                                        {types.map(type => (
+                                            <button
+                                                key={type}
+                                                type="button"
+                                                onClick={() => setCheckoutType(type)}
+                                                className={`text-left px-3 py-2 rounded-lg border text-xs ${
+                                                    type === selectedType ? 'border-primary bg-primary/5 font-semibold' : 'bg-background'
+                                                }`}
+                                            >
+                                                {CHECKOUT_LABELS[type]}
+                                                <div className="text-[10px] font-mono text-muted-foreground mt-0.5">{type}</div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                    {CHECKOUT_HINTS[selectedType] && (
+                                        <p className="text-[11px] text-muted-foreground">{CHECKOUT_HINTS[selectedType]}</p>
+                                    )}
+                                </div>
+
+                                {typedOffers.length > 1 && (
+                                    <label className="block space-y-1">
+                                        <span className="text-[10px] font-bold uppercase text-muted-foreground">Fulfilled by</span>
+                                        <select
+                                            value={offer?.code || ''}
+                                            onChange={e => setOfferCode(e.target.value)}
+                                            className="w-full p-2 text-xs border rounded-lg bg-background"
+                                        >
+                                            {typedOffers.map(item => (
+                                                <option key={item.code} value={item.code}>
+                                                    {item.shopName || item.code} · stock {remainingStock(item)}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                )}
+
+                                <div className="rounded-xl bg-gradient-to-br from-fuchsia-700 to-violet-800 text-white p-4 space-y-1">
+                                    <div className="flex items-end gap-2">
+                                        <span className="text-2xl font-bold">{money(price)}</span>
+                                        {origin && origin.value !== price?.value && (
+                                            <span className="text-sm line-through opacity-80">{money(origin)}</span>
+                                        )}
+                                    </div>
+                                    {bcrsEligible && typeof bcrs?.value === 'number' && bcrs.value > 0 && (
+                                        <p className="text-xs">+S${(bcrs.value * qty).toFixed(2)} BCRS Deposit</p>
+                                    )}
+                                </div>
+
+                                <p className="text-xs">
+                                    Remaining stock:{' '}
+                                    <span className={`font-semibold ${inStock ? 'text-emerald-700' : 'text-rose-600'}`}>
+                                        {stock == null ? (offer?.stockStatus || '—') : stock}
+                                        {offer?.stockStatus && stock != null ? ` · ${offer.stockStatus}` : ''}
+                                    </span>
+                                </p>
+
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <div className="inline-flex items-center border rounded-lg">
+                                        <button
+                                            type="button"
+                                            disabled={qty <= 1}
+                                            onClick={() => setQty(value => Math.max(1, value - 1))}
+                                            className="p-2 disabled:opacity-40"
+                                        >
+                                            <Minus className="w-3.5 h-3.5" />
+                                        </button>
+                                        <span className="w-8 text-center text-sm font-semibold">{qty}</span>
+                                        <button
+                                            type="button"
+                                            disabled={qty >= maxQty}
+                                            onClick={() => setQty(value => Math.min(maxQty, value + 1))}
+                                            className="p-2 disabled:opacity-40"
+                                        >
+                                            <Plus className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={busy || !offer || !inStock}
+                                        onClick={() => void add()}
+                                        className="px-5 py-2 bg-primary text-primary-foreground text-sm font-bold rounded-lg disabled:opacity-50"
+                                    >
+                                        {inStock ? 'Add to bag' : 'Out of stock'}
+                                    </button>
+                                </div>
+
+                                {offer?.shopName && (
+                                    <p className="text-xs text-muted-foreground">
+                                        Fulfilled by <span className="font-semibold text-foreground">{offer.shopName}</span>
+                                        {offer.code && <span className="font-mono ml-2">{offer.code}</span>}
+                                    </p>
+                                )}
+                                {modeOffers.length === 0 && (
+                                    <p className="text-xs text-rose-600">
+                                        No {mode === 'traveller' ? 'ARRIVAL / DEPARTURE / HOMEDELIVERYTRAVELLER' : 'HOMEDELIVERYNONTRAVELLER / LANDSIDE'} offer on this product.
+                                    </p>
+                                )}
+                            </div>
+                        </div>
+                        {(product.description || product.additionalDescription) && (
+                            <div className="border-t pt-4 space-y-2">
+                                <h4 className="text-xs font-bold uppercase text-muted-foreground">Description</h4>
+                                {product.description && (
+                                    <div className="text-xs leading-relaxed text-muted-foreground" dangerouslySetInnerHTML={{ __html: product.description }} />
+                                )}
+                                {product.additionalDescription && (
+                                    <p className="text-xs text-muted-foreground">{product.additionalDescription}</p>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        </CommerceFrame>
+    );
+};

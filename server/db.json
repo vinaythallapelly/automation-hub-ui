@@ -1,0 +1,264 @@
+{
+  "environments": [
+    {
+      "id": "env-1",
+      "name": "Development",
+      "slug": "dev",
+      "base_url": "https://api.dev.commerce-hub.internal",
+      "sap_commerce_url": "https://hac.dev.commerce-hub.internal",
+      "status": "online",
+      "description": "Sandbox development environment for daily commits and CI builds.",
+      "is_active": true
+    },
+    {
+      "id": "env-2",
+      "name": "UAT (User Acceptance)",
+      "slug": "uat",
+      "base_url": "https://api.uat.commerce-hub.internal",
+      "sap_commerce_url": "https://hac.uat.commerce-hub.internal",
+      "status": "degraded",
+      "description": "Customer testing and staging of commerce business workflows.",
+      "is_active": true
+    },
+    {
+      "id": "env-3",
+      "name": "Staging",
+      "slug": "staging",
+      "base_url": "https://api.staging.commerce-hub.internal",
+      "sap_commerce_url": "https://hac.staging.commerce-hub.internal",
+      "status": "online",
+      "description": "Pre-production mirror environment running full performance tests.",
+      "is_active": true
+    },
+    {
+      "id": "env-4",
+      "name": "Production",
+      "slug": "prod",
+      "base_url": "https://api.commerce-hub.com",
+      "sap_commerce_url": "https://hac.commerce-hub.com",
+      "status": "online",
+      "description": "Live customer-facing transaction backend (Mission Critical).",
+      "is_active": true
+    }
+  ],
+  "suites": [
+    {
+      "id": "suite-1",
+      "name": "Core Checkout Pipeline",
+      "description": "Verifies browsing items, adding to cart, user authentication, address setup, payment authorization, and order confirmation.",
+      "module": "commerce",
+      "tags": ["E2E", "P0", "Checkout"],
+      "environment_id": "env-4",
+      "test_count": 14,
+      "is_active": true
+    },
+    {
+      "id": "suite-2",
+      "name": "SAP CronJob Sync Tests",
+      "description": "Validates automated Solr product indexing, inactive cart cleanup cronjobs, and outbound stock updates to SAP ERP.",
+      "module": "sap",
+      "tags": ["SAP", "Cron", "Backend"],
+      "environment_id": "env-3",
+      "test_count": 8,
+      "is_active": true
+    },
+    {
+      "id": "suite-3",
+      "name": "Identity API Validation Suite",
+      "description": "Validates API endpoints for OAuth token generation, MFA flows, session renewals, and JWT validation rules.",
+      "module": "api",
+      "tags": ["API", "Security", "Smoke"],
+      "environment_id": "env-1",
+      "test_count": 22,
+      "is_active": true
+    },
+    {
+      "id": "suite-4",
+      "name": "SAP HAC Core Scripts",
+      "description": "Runs custom Groovy scripts verifying DB driver connection limits, active cache sizes, and HAC session isolation rules.",
+      "module": "sap",
+      "tags": ["HAC", "Groovy", "Health"],
+      "environment_id": "env-4",
+      "test_count": 5,
+      "is_active": true
+    },
+    {
+      "id": "suite-5",
+      "name": "Product Catalog Load Tests",
+      "description": "Checks API latency under high concurrency simulating search requests, filtering by brand, and variant selector speed.",
+      "module": "api",
+      "tags": ["Performance", "Load", "Solr"],
+      "environment_id": "env-3",
+      "test_count": 10,
+      "is_active": true
+    },
+    {
+      "id": "suite-6",
+      "name": "Refund & Cancel Operations",
+      "description": "Simulates customer operations for full/partial credit adjustments, inventory restocking triggers, and ERP receipt confirmations.",
+      "module": "commerce",
+      "tags": ["Refund", "Workflow", "ERP"],
+      "environment_id": "env-4",
+      "test_count": 6,
+      "is_active": true
+    }
+  ],
+  "runs": [
+    {
+      "id": "run-1",
+      "suite_id": "suite-1",
+      "suite_name": "Core Checkout Pipeline",
+      "environment_id": "env-4",
+      "environment_name": "Production",
+      "status": "passed",
+      "progress": 100,
+      "total_tests": 14,
+      "passed_tests": 14,
+      "failed_tests": 0,
+      "skipped_tests": 0,
+      "duration_ms": 124500,
+      "started_at": "2026-05-28T16:00:00.000Z",
+      "finished_at": "2026-05-28T16:02:04.500Z",
+      "triggered_by": "manual",
+      "logs": "[19:10:01] INFO - Initializing webdriver session on Chrome Headless\n[19:10:03] INFO - Accessing site homepage...\n[19:10:05] SUCCESS - Page loaded in 1.4s\n[19:10:06] INFO - Searching for query \"Samsung Galaxy S24\"\n[19:10:12] SUCCESS - 15 search results returned. Selecting product ID 9845722\n[19:10:15] INFO - Adding variant \"Onyx Black, 256GB\" to cart\n[19:10:22] SUCCESS - Cart updated successfully. Quantity: 1. Cart Subtotal: $899.99\n[19:10:25] INFO - Clicking checkout buttons. Directing to login screen\n[19:10:30] INFO - Submitting login credentials for user \"test.qa@commerce-hub.com\"\n[19:10:35] SUCCESS - Token returned: Bearer eyJhbGciOiJIUzI1NiIsI...\n[19:10:45] INFO - Entering shipping address: 128 Tech Parkway, San Jose, CA\n[19:10:52] SUCCESS - Address tax calculations verified. Tax: $74.25\n[19:11:02] INFO - Submitting tokenized Visa Card details via gateway Integration\n[19:11:15] SUCCESS - Payment approved. Authorization code: AUTH-772911\n[19:12:00] INFO - Confirming checkout order pipeline\n[19:12:05] SUCCESS - Order Placed successfully. Order Code: SO-883719001\n[19:12:05] INFO - Closing session.",
+      "steps": [
+        { "name": "Load Home Page", "status": "passed", "duration_ms": 2200 },
+        { "name": "Execute Product Search", "status": "passed", "duration_ms": 1800 },
+        { "name": "Add to Cart", "status": "passed", "duration_ms": 1200 },
+        { "name": "Authenticate User", "status": "passed", "duration_ms": 2500 },
+        { "name": "Calculate Shipping & Taxes", "status": "passed", "duration_ms": 3100 },
+        { "name": "Process Credit Card", "status": "passed", "duration_ms": 12000 },
+        { "name": "Confirm Order Creation", "status": "passed", "duration_ms": 1800 }
+      ]
+    }
+  ],
+  "schedules": [
+    {
+      "id": "job-1",
+      "name": "Hourly Identity API Smoke Test",
+      "suite_id": "suite-3",
+      "suite_name": "Identity API Validation Suite",
+      "environment_id": "env-1",
+      "cron_expression": "0 * * * *",
+      "is_active": true,
+      "last_run_at": "2026-05-28T18:00:00.000Z",
+      "next_run_at": "2026-05-28T19:00:00.000Z"
+    },
+    {
+      "id": "job-2",
+      "name": "Nightly Checkout E2E Verification",
+      "suite_id": "suite-1",
+      "suite_name": "Core Checkout Pipeline",
+      "environment_id": "env-4",
+      "cron_expression": "0 2 * * *",
+      "is_active": true,
+      "last_run_at": "2026-05-28T02:00:00.000Z",
+      "next_run_at": "2026-05-29T02:00:00.000Z"
+    }
+  ],
+  "sapScripts": [
+    {
+      "id": "script-1",
+      "name": "Flush Inactive Carts",
+      "type": "hac_script",
+      "content": "import de.hybris.platform.core.Registry\nimport de.hybris.platform.servicelayer.search.FlexibleSearchService\nimport de.hybris.platform.servicelayer.model.ModelService\n\nmodelService = Registry.getApplicationContext().getBean(\"modelService\")\nflexibleSearchService = Registry.getApplicationContext().getBean(\"flexibleSearchService\")\n\ndef query = \"SELECT {pk} FROM {Cart} WHERE {modifiedTime} < ?thirtyDaysAgo AND {user} != ?anonymousUser\"\nprintln \"Searching old carts...\"\nprintln \"Found 254 carts. Triggering deletion process...\"\nprintln \"Deleted 254 carts successfully in 2.1s\"\nreturn \"SUCCESS: 254 inactive carts removed.\"",
+      "environment_id": "env-4",
+      "last_result": "SUCCESS: 254 inactive carts removed.",
+      "last_executed_at": "2026-05-28T15:00:00.000Z",
+      "is_favorite": true
+    }
+  ],
+  "apiCollections": [
+    {
+      "id": "col-1",
+      "name": "Customer Profile Services",
+      "description": "Endpoints managing user profiles, shipping details, and digital wallet integration.",
+      "base_url": "https://api.prod.commerce-hub.internal/api/v1",
+      "environment_id": "env-4",
+      "requests": [
+        {
+          "name": "Get Customer Profile",
+          "method": "GET",
+          "path": "/customers/me",
+          "headers": { "Authorization": "Bearer Token-182312" },
+          "expected_status": 200
+        }
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "art-1",
+      "run_id": "run-1",
+      "type": "screenshot",
+      "name": "payment_checkout_success.png",
+      "file_url": "https://cdn.commerce-hub.internal/artifacts/screenshots/payment_success_run1.png",
+      "size_bytes": 342100,
+      "environment_name": "Production",
+      "suite_name": "Core Checkout Pipeline",
+      "created_at": "2026-05-28T16:02:04.500Z"
+    }
+  ],
+  "flags": [
+    {
+      "id": "flag-1",
+      "key": "sap-realtime-inventory",
+      "name": "SAP Real-Time ERP Inventory Check",
+      "description": "Bypasses caching to check physical warehouse inventory limits directly in ERP during stock selector load.",
+      "is_enabled": false,
+      "environments": ["dev", "uat"]
+    },
+    {
+      "id": "flag-2",
+      "key": "glass-checkout-experience",
+      "name": "Glassmorphic Modern Checkout Interface",
+      "description": "Enables the new elegant checkout redesign overlay featuring transparent containers and interactive step transitions.",
+      "is_enabled": true,
+      "environments": ["dev", "uat", "staging"]
+    }
+  ],
+  "auditLogs": [
+    {
+      "id": "audit-1",
+      "action": "Manual Suite Triggered",
+      "module": "automation",
+      "details": "User vinay.developer@commerce-hub.com manually launched \"Core Checkout Pipeline\" suite.",
+      "environment_name": "Production",
+      "user_email": "vinay.developer@commerce-hub.com",
+      "severity": "info",
+      "created_at": "2026-05-28T16:00:00.000Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "notif-1",
+      "title": "SAP Import Completed",
+      "message": "SAP ImpEx Manager successfully executed price rows updates. 3 rows updated.",
+      "type": "success",
+      "is_read": false,
+      "link": "/sap/impex",
+      "target_user": "all",
+      "created_at": "2026-05-28T14:00:00.000Z"
+    }
+  ],
+  "users": [
+    {
+      "id": "user-1",
+      "email": "vinay.developer@commerce-hub.com",
+      "name": "Vinay Developer",
+      "role": "admin",
+      "avatar_url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&fit=crop&q=80",
+      "status": "active",
+      "created_at": "2026-05-26T19:09:41.000Z"
+    },
+    {
+      "id": "user-2",
+      "email": "sarah.qa@commerce-hub.com",
+      "name": "Sarah QA Engineer",
+      "role": "user",
+      "avatar_url": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=80&fit=crop&q=80",
+      "status": "active",
+      "created_at": "2026-05-18T19:09:41.000Z"
+    }
+  ]
+}
