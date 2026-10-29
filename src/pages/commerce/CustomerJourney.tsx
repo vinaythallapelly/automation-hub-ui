@@ -19,7 +19,7 @@ const STEPS = [
     { title: 'Create cart', api: 'POST .../users/{uid}/carts' },
     { title: 'Add offer', api: 'POST .../entries?codes=&checkoutType=' },
     { title: 'Read cart', api: 'GET .../carts/{id}' },
-    { title: 'Payment gate', api: '2C2P encrypt then preparePaymentRequest' }
+    { title: 'Payment gate', api: 'payable 0 → placeOrder; else 2C2P preparePaymentRequest' }
 ];
 
 export const CustomerJourney: React.FC = () => {

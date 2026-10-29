@@ -35,10 +35,12 @@ import { MwCancellation } from './pages/commerce/MwCancellation';
 
 // SAP Utilities Pages
 import { TriggerEmails } from './pages/sap/TriggerEmails';
+import { OrderDocuments } from './pages/sap/OrderDocuments';
 import { OrderFiles } from './pages/sap/OrderFiles';
 import { OrderInspector } from './pages/sap/OrderInspector';
 import { OrderBreakdown } from './pages/sap/OrderBreakdown';
 import { OrderExport } from './pages/sap/OrderExport';
+import { Simulator } from './pages/simulator/Simulator';
 import { TrexUtilities } from './pages/trex/TrexUtilities';
 
 // API Testing Pages
@@ -192,6 +194,10 @@ const router = createBrowserRouter([
         element: <TriggerEmails />
       },
       {
+        path: 'sap/documents',
+        element: <OrderDocuments />
+      },
+      {
         path: 'sap/files',
         element: <OrderFiles />
       },
@@ -206,6 +212,10 @@ const router = createBrowserRouter([
       {
         path: 'sap/export',
         element: <OrderExport />
+      },
+      {
+        path: 'simulator',
+        element: <Simulator />
       },
       {
         path: 'sap/hac',

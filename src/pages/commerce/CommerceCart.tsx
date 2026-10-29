@@ -29,7 +29,8 @@ import {
     commercePdpPath,
     rememberCommerceProduct,
     pwpCheckoutType,
-    pwpVisibleForMode
+    pwpVisibleForMode,
+    shopDisplayName
 } from '../../api/commerceApi';
 import { CartOrderSummary } from './CartOrderSummary';
 import { RankingPill } from './ProductRankMarks';
@@ -184,9 +185,9 @@ export const CommerceCart: React.FC = () => {
                         {groups.length === 0 && entries.length === 0 && (
                             <p className="text-xs text-muted-foreground border rounded-xl bg-card p-5">Cart is empty. Add an offer from PDP.</p>
                         )}
-                        {groups.map(group => (
+                        {groups.map((group, index) => (
                             <CartGroupCard
-                                key={group.checkoutType || 'group'}
+                                key={`${group.checkoutType || 'group'}:${index}`}
                                 group={group}
                                 busy={busy}
                                 onQty={changeQty}
@@ -234,6 +235,9 @@ function CartGroupCard({
             <div className="flex justify-between items-start gap-3">
                 <div>
                     <h3 className="text-sm font-bold">{cartGroupTitle(group)}</h3>
+                    {shopDisplayName(shops[0]) && shops.length === 1 && (group.checkoutType || '').startsWith('HOMEDELIVERY') && (
+                        <p className="text-[11px] text-muted-foreground">{shopDisplayName(shops[0])}</p>
+                    )}
                     {group.checkoutType && (
                         <p className="text-[10px] font-mono text-muted-foreground">{CHECKOUT_LABELS[group.checkoutType as CheckoutType] || group.checkoutType}</p>
                     )}
@@ -247,15 +251,15 @@ function CartGroupCard({
                 <span className="text-xs font-semibold">Subtotal: {money(subtotal) !== '—' ? money(subtotal) : `S$${groupTotal.toFixed(2)}`}</span>
             </div>
             {shops.map(shop => (
-                <div key={`${group.checkoutType}:${shop.merchantId || shop.merchant}`} className="space-y-3">
+                <div key={`${group.checkoutType}:${shop.merchantId || shopDisplayName(shop) || shop.merchant}`} className="space-y-3">
                     <div className="flex justify-between text-xs font-semibold">
-                        <span>{shop.merchant || 'Shop'} · {shop.totalItems || shop.orderEntries?.length || 0} item(s)</span>
+                        <span>{shopDisplayName(shop) || 'Items'} · {shop.totalItems || shop.orderEntries?.length || 0} item(s)</span>
                         <span>Subtotal: {money(shop.subTotal)}</span>
                     </div>
                     {(shop.orderEntries || []).map(entry => (
                         <EntryRow
                             key={entry.entryNumber}
-                            entry={{ ...entry, checkoutType: entry.checkoutType || group.checkoutType, merchant: shop.merchant }}
+                            entry={{ ...entry, checkoutType: entry.checkoutType || group.checkoutType, merchant: shopDisplayName(shop) || shop.merchant }}
                             busy={busy}
                             onQty={onQty}
                             onRemove={() => onRemove(entry)}

@@ -65,8 +65,24 @@ export function createRequest(collectionId: string, request: ApiRequest): Promis
 }
 
 export function saveEnvironment(environment: CatalogEnvironment): Promise<CatalogEnvironment> {
-    return hubJson<CatalogEnvironment>(`/api/catalog/environments/${environment.id}`, {
-        method: 'PUT',
+    if (environment.id) {
+        return hubJson<CatalogEnvironment>(`/api/catalog/environments/${environment.id}`, {
+            method: 'PUT',
+            body: JSON.stringify(environment)
+        });
+    }
+    return hubJson<CatalogEnvironment>('/api/catalog/environments', {
+        method: 'POST',
         body: JSON.stringify(environment)
+    });
+}
+
+export function importCatalog(part: {
+    environments?: CatalogEnvironment[];
+    collections?: ApiCollection[];
+}): Promise<CatalogFile> {
+    return hubJson<CatalogFile>('/api/catalog/import', {
+        method: 'POST',
+        body: JSON.stringify(part)
     });
 }

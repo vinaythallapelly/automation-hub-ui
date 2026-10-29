@@ -2,33 +2,42 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '../../components/ui/Toast';
 import { CommerceFrame } from '../commerce/CommerceFrame';
 import { useCommerceSession } from '../commerce/CommerceSessionBar';
-import { isCiamLoggedIn, parseCommerceError } from '../../api/commerceApi';
+import { parseCommerceError } from '../../api/commerceApi';
 import { channelOfSession } from '../../lib/hubEnv';
-import { cancelPlaceBatch, getPlaceBatch, PlaceBatchStatus, startPlaceBatch } from '../../api/placeOrderApi';
+import {
+    cancelPlaceBatch,
+    deletePlaceUser,
+    getPlaceBatch,
+    listPlaceUsers,
+    PlaceBatchStatus,
+    PlaceSavedUser,
+    savePlaceUser,
+    startPlaceBatch,
+    updatePlaceUser
+} from '../../api/placeOrderApi';
 import OrderCard from '../../components/place-order/OrderCard';
 import ProgressPanel from '../../components/place-order/ProgressPanel';
-import { cloneOrder, customerCanPlace, emptyCustomer, emptyOrder, PlaceCustomer, PlaceOrderDraft } from '../../components/place-order/model';
+import { cloneOrder, customerCanPlace, emptyCustomer, emptyOrder, mixedShopperError, orderLines, PlaceCustomer, PlaceOrderDraft } from '../../components/place-order/model';
 import {
-    downloadSampleExcel,
-    importSampleScenarios,
-    parseScenarioExcel
-} from '../../components/place-order/scenarioExcel';
+    downloadSampleTxt,
+    importSampleTxt,
+    ordersToScenarioText,
+    parseScenarioFile,
+    parseScenarioText
+} from '../../components/place-order/scenarioTxt';
+import { isPlaceholderPassword } from '../../components/place-order/scenarioExcel';
 
-const CUSTOMER_KEY = 'placeOrderCustomers';
-
-function loadCustomers(): PlaceCustomer[] {
-    try {
-        const raw = JSON.parse(sessionStorage.getItem(CUSTOMER_KEY) || '[]') as PlaceCustomer[];
-        return Array.isArray(raw) && raw.length
-            ? raw.map(item => ({ ...emptyCustomer(), ...item, accessToken: item.accessToken || '' }))
-            : [emptyCustomer()];
-    } catch {
-        return [emptyCustomer()];
-    }
-}
-
-function saveCustomers(customers: PlaceCustomer[]) {
-    sessionStorage.setItem(CUSTOMER_KEY, JSON.stringify(customers.map(({ id, email, password, accessToken }) => ({ id, email, password, accessToken }))));
+function fromSavedUsers(users: PlaceSavedUser[]): PlaceCustomer[] {
+    return users
+        .filter(user => user.email?.trim())
+        .map(user => ({
+            ...emptyCustomer(),
+            email: user.email.trim(),
+            password: '',
+            accessToken: '',
+            hasPassword: Boolean(user.hasPassword),
+            hasToken: Boolean(user.hasToken)
+        }));
 }
 
 function plausibleEmail(value: string): boolean {
@@ -74,11 +83,8 @@ function resolvePlacingUser(
     return null;
 }
 
-function validate(orders: PlaceOrderDraft[], loggedIn: boolean, customers: PlaceCustomer[], hub?: { email?: string; token?: string; loginMode?: string }): string[] {
+function validate(orders: PlaceOrderDraft[], customers: PlaceCustomer[], hub?: { email?: string; token?: string; loginMode?: string }): string[] {
     const errors: string[] = [];
-    if (!loggedIn) {
-        errors.push('Hub CIAM login or a pasted OCC user token is required to search products.');
-    }
     if (orders.length === 0) {
         errors.push('Add at least one order block.');
     }
@@ -89,19 +95,14 @@ function validate(orders: PlaceOrderDraft[], loggedIn: boolean, customers: Place
         } else if (!plausibleEmail(user.email)) {
             errors.push(`Order ${index + 1}: CIAM email looks incomplete (${user.email}). Use a full address like name@gmail.com.`);
         }
-        if (order.consignments.length === 0) {
-            errors.push(`Order ${index + 1}: add a consignment.`);
+        const lines = orderLines(order);
+        if (lines.length === 0) {
+            errors.push(`Order ${index + 1}: add at least one product with a checkout type.`);
         }
-        order.consignments.forEach((consignment, consignmentIndex) => {
-            if (consignment.products.length === 0) {
-                errors.push(`C${consignmentIndex + 1} (${consignment.checkoutType}): select at least one product.`);
-            }
-            if ((consignment.checkoutType === 'ARRIVAL'
-                || consignment.checkoutType === 'DEPARTURE'
-                || consignment.checkoutType === 'HOMEDELIVERYTRAVELLER') && !consignment.flightNumber.trim()) {
-                errors.push(`C${consignmentIndex + 1}: arrival/departure flight is required for ${consignment.checkoutType}.`);
-            }
-        });
+        const mix = mixedShopperError(lines);
+        if (mix) {
+            errors.push(`Order ${index + 1}: ${mix}`);
+        }
         if (order.crMode === 'amount' && order.crAmount < 5) {
             errors.push(`Order ${index + 1}: CR amount must be an integer ≥ S$5 (OCC redemptionValue).`);
         }
@@ -111,39 +112,48 @@ function validate(orders: PlaceOrderDraft[], loggedIn: boolean, customers: Place
 
 const PlaceOrder: React.FC = () => {
     const hook = useCommerceSession();
-    const { session } = hook;
-    const loggedIn = isCiamLoggedIn(session);
-    const [customers, setCustomers] = useState<PlaceCustomer[]>(loadCustomers);
-    const [orders, setOrders] = useState<PlaceOrderDraft[]>(() => {
-        const stored = loadCustomers();
-        return [emptyOrder(stored.find(item => customerCanPlace(item)) || stored[0])];
-    });
+    const { session, env, continueAsGuest } = hook;
+    const [customers, setCustomers] = useState<PlaceCustomer[]>([]);
+    const [orders, setOrders] = useState<PlaceOrderDraft[]>(() => [emptyOrder()]);
     const [headless, setHeadless] = useState(false);
     const [validateCart, setValidateCart] = useState(false);
     const [job, setJob] = useState<PlaceBatchStatus | null>(null);
     const [busy, setBusy] = useState(false);
-    const [excelSummary, setExcelSummary] = useState('');
-    const excelInput = useRef<HTMLInputElement>(null);
+    const [scenarioSummary, setScenarioSummary] = useState('');
+    const [pasteText, setPasteText] = useState('');
+    const [newEmail, setNewEmail] = useState('');
+    const [newPassword, setNewPassword] = useState('');
+    const [changingEmail, setChangingEmail] = useState('');
+    const [changingPassword, setChangingPassword] = useState('');
+    const fileInput = useRef<HTMLInputElement>(null);
     const poll = useRef<number>(0);
 
-    const patchCustomers = (next: PlaceCustomer[], previous = customers) => {
+    const applyUsers = (users: PlaceSavedUser[]) => {
+        const next = fromSavedUsers(users);
         setCustomers(next);
-        saveCustomers(next);
         setOrders(current => current.map(order => {
-            if (order.userSource !== 'account') {
+            if (order.userSource !== 'account' || !order.email.trim()) {
                 return order;
             }
-            const match = previous.find(item => item.email === order.email);
-            if (!match) {
-                return order;
-            }
-            const updated = next.find(item => item.id === match.id);
-            if (!updated) {
-                return order;
-            }
-            return { ...order, email: updated.email, password: updated.password, accessToken: updated.accessToken };
+            const match = next.find(item => item.email.trim().toLowerCase() === order.email.trim().toLowerCase());
+            return match ? { ...order, email: match.email, password: '', accessToken: '' } : order;
         }));
+        return next;
     };
+
+    const refreshUsers = async () => {
+        const next = applyUsers(await listPlaceUsers());
+        setOrders(current => {
+            if (current.length === 1 && !current[0].email.trim() && next[0]) {
+                return [{ ...current[0], userSource: 'account', email: next[0].email, password: '', accessToken: '' }];
+            }
+            return current;
+        });
+    };
+
+    useEffect(() => {
+        void refreshUsers().catch(error => toast.error('Users failed', parseCommerceError(error)));
+    }, []);
 
     const unusedCustomer = (existing: PlaceOrderDraft[]) => {
         const used = new Set(existing
@@ -156,16 +166,15 @@ const PlaceOrder: React.FC = () => {
 
     const totals = useMemo(() => {
         const copies = orders.reduce((sum, order) => sum + Math.max(1, order.copies), 0);
-        const consignments = orders.reduce((sum, order) => sum + order.consignments.length * Math.max(1, order.copies), 0);
-        const products = orders.reduce((sum, order) => sum + order.consignments.reduce((inner, consignment) => inner + consignment.products.length, 0) * Math.max(1, order.copies), 0);
+        const products = orders.reduce((sum, order) => sum + orderLines(order).length * Math.max(1, order.copies), 0);
         const uniqueUsers = new Set(orders.map(order => {
             const user = resolvePlacingUser(order, customers, session || undefined);
             return user ? user.email.toLowerCase() : `current:${session?.userId || 'me'}`;
         })).size;
-        return { copies, consignments, products, uniqueUsers, workers: Math.min(10, uniqueUsers) };
+        return { copies, products, uniqueUsers, workers: Math.min(10, uniqueUsers) };
     }, [orders, customers, session?.userId, session?.email, session?.token, session?.loginMode]);
 
-    const errors = validate(orders, loggedIn, customers, session || undefined);
+    const errors = validate(orders, customers, session || undefined);
 
     useEffect(() => {
         if (!job?.jobId || (job.status !== 'running' && job.status !== 'queued')) {
@@ -179,46 +188,57 @@ const PlaceOrder: React.FC = () => {
         return () => window.clearInterval(poll.current);
     }, [job?.jobId, job?.status]);
 
-    const applyExcel = (imported: { customers: PlaceCustomer[]; orders: PlaceOrderDraft[]; summary: string; warnings: string[]; fileName: string }) => {
-        setCustomers(imported.customers);
-        saveCustomers(imported.customers);
-        setOrders(imported.orders);
-        setExcelSummary(imported.summary);
+    const applyScenario = (imported: { customers: PlaceCustomer[]; orders: PlaceOrderDraft[]; summary: string; warnings: string[]; fileName: string }) => {
+        void (async () => {
+            for (const customer of imported.customers) {
+                if (!customer.email?.trim() || isPlaceholderPassword(customer.password) || !customer.password?.trim()) {
+                    continue;
+                }
+                await savePlaceUser({ email: customer.email.trim(), password: customer.password }).catch(() => undefined);
+            }
+            await refreshUsers();
+            setOrders(imported.orders.map(order => ({ ...order, password: '', accessToken: order.accessToken || '' })));
+            setScenarioSummary(imported.summary);
+        })().catch(error => toast.error('Scenario users failed', parseCommerceError(error)));
         if (imported.warnings.length) {
-            toast.error('Excel loaded with warnings', imported.warnings.slice(0, 3).join(' · '));
+            toast.error('Scenario loaded with warnings', imported.warnings.slice(0, 3).join(' · '));
         } else {
-            toast.success('Excel loaded', `${imported.fileName} filled the form. Review, then Place order.`);
+            toast.success('Scenario loaded', `${imported.fileName} filled the form. Review, then Place order.`);
         }
     };
 
-    const onExcelFile = async (file: File | undefined) => {
+    const onScenarioFile = async (file: File | undefined) => {
         if (!file) {
             return;
         }
         try {
-            applyExcel(await parseScenarioExcel(file, customers));
+            applyScenario(await parseScenarioFile(file, customers));
         } catch (error) {
-            toast.error('Excel upload failed', parseCommerceError(error));
+            toast.error('Scenario upload failed', parseCommerceError(error));
         } finally {
-            if (excelInput.current) {
-                excelInput.current.value = '';
+            if (fileInput.current) {
+                fileInput.current.value = '';
             }
         }
     };
 
     const submit = async () => {
-        if (!session || errors.length) {
+        if (errors.length) {
             toast.error('Recipe incomplete', errors[0] || 'Fix the highlighted fields.');
             return;
         }
         setBusy(true);
         try {
+            let hub = session;
+            if (!hub?.token) {
+                hub = (await continueAsGuest()) || hub;
+            }
             const started = await startPlaceBatch({
-                env: session.env,
-                token: session.userToken || session.token,
-                userId: session.userId,
-                email: session.email,
-                channel: channelOfSession(session),
+                env: hub?.env || env,
+                token: hub?.userToken || hub?.token || '',
+                userId: hub?.userId,
+                email: hub?.email,
+                channel: channelOfSession(hub),
                 hubOrigin: window.location.origin,
                 headless,
                 validateCart,
@@ -228,7 +248,7 @@ const PlaceOrder: React.FC = () => {
                     .filter(item => customerCanPlace(item))
                     .map(({ email, password, accessToken }) => ({ email: email.trim(), password, accessToken: accessToken.trim() })),
                 orders: orders.map(order => {
-                    const user = resolvePlacingUser(order, customers, session || undefined);
+                    const user = resolvePlacingUser(order, customers, hub || undefined);
                     if (!user) {
                         throw new Error('Each order needs a CIAM email plus password, or a pasted OCC user token.');
                     }
@@ -278,7 +298,8 @@ const PlaceOrder: React.FC = () => {
         <CommerceFrame
             hook={hook}
             title="New order creation"
-            subtitle="Hub login is for product search (CIAM or pasted OCC token). Place uses email+password (Playwright CIAM) or a pasted user token (skips CIAM). Payment still runs in Playwright on this hub machine — testers do not need to open the storefront in their browser."
+            subtitle="Login is optional. Product search uses a guest OCC token. Each order still needs a CIAM email+password or a pasted user token to place. Payment runs in Playwright on this hub."
+            requireLogin={false}
         >
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted-foreground">
@@ -309,45 +330,88 @@ const PlaceOrder: React.FC = () => {
                     <div className="border rounded-xl bg-card p-4 space-y-3">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                             <div>
-                                <p className="text-xs font-bold">Excel scenarios</p>
+                                <p className="text-xs font-bold">Scenario file (.txt)</p>
                                 <p className="text-[11px] text-muted-foreground max-w-[640px]">
-                                    There is no scenario pack in the repo. Download the sample .xlsx, put CIAM emails (leave password as YOUR_CIAM_PASSWORD if the list below already has it), keep one row per product, then upload. The form fills so you can review and click Place order — upload does not place by itself.
+                                    One product per line: <span className="font-mono">email=…; checkout=LANDSIDE; offer=offer_123; qty=1</span>.
+                                    Same scenario+email is one order. Mixed cart = several checkout lines on the same scenario.
+                                    Password YOUR_CIAM_PASSWORD keeps the password already in CIAM customers. Upload/paste fills the form — it does not place.
                                 </p>
                             </div>
                             <div className="flex flex-wrap gap-2">
                                 <button
                                     type="button"
-                                    onClick={() => void downloadSampleExcel().catch(error => toast.error('Download failed', parseCommerceError(error)))}
+                                    onClick={() => downloadSampleTxt()}
                                     className="px-3 py-1.5 text-[11px] font-bold rounded-lg border"
                                 >
-                                    Download sample.xlsx
+                                    Download sample.txt
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => applyExcel(importSampleScenarios(customers))}
+                                    onClick={() => applyScenario(importSampleTxt(customers))}
                                     className="px-3 py-1.5 text-[11px] font-bold rounded-lg border"
                                 >
                                     Load sample into form
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => excelInput.current?.click()}
+                                    onClick={() => fileInput.current?.click()}
                                     className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-sky-600 text-white"
                                 >
-                                    Upload Excel
+                                    Upload .txt
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const text = ordersToScenarioText(orders);
+                                        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+                                        const url = URL.createObjectURL(blob);
+                                        const link = document.createElement('a');
+                                        link.href = url;
+                                        link.download = 'place-order-recipe.txt';
+                                        document.body.appendChild(link);
+                                        link.click();
+                                        link.remove();
+                                        URL.revokeObjectURL(url);
+                                    }}
+                                    className="px-3 py-1.5 text-[11px] font-bold rounded-lg border"
+                                >
+                                    Export form as .txt
                                 </button>
                             </div>
                         </div>
                         <input
-                            ref={excelInput}
+                            ref={fileInput}
                             type="file"
-                            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                            accept=".txt,.csv,.xlsx,.xls,text/plain"
                             className="hidden"
-                            onChange={event => void onExcelFile(event.target.files?.[0])}
+                            onChange={event => void onScenarioFile(event.target.files?.[0])}
                         />
-                        {excelSummary ? (
+                        <textarea
+                            value={pasteText}
+                            onChange={e => setPasteText(e.target.value)}
+                            rows={5}
+                            placeholder={'Paste lines here, e.g.\nscenario=MIX; email=you@cag.com; checkout=DEPARTURE; offer=offer_46745084; flight=SQ'}
+                            className="w-full p-2 text-[11px] font-mono border rounded-lg"
+                        />
+                        <div className="flex justify-end">
+                            <button
+                                type="button"
+                                disabled={!pasteText.trim()}
+                                onClick={() => {
+                                    try {
+                                        applyScenario(parseScenarioText(pasteText, customers, 'pasted.txt'));
+                                    } catch (error) {
+                                        toast.error('Paste failed', parseCommerceError(error));
+                                    }
+                                }}
+                                className="px-3 py-1.5 text-[11px] font-bold rounded-lg border disabled:opacity-40"
+                            >
+                                Load pasted lines
+                            </button>
+                        </div>
+                        {scenarioSummary ? (
                             <p className="text-[11px] text-emerald-800 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">
-                                Loaded: {excelSummary}. Review the blocks below, then Place order.
+                                Loaded: {scenarioSummary}. Review the blocks below, then Place order.
                             </p>
                         ) : null}
                     </div>
@@ -355,72 +419,115 @@ const PlaceOrder: React.FC = () => {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                                 <p className="text-xs font-bold">CIAM customers</p>
-                                <p className="text-[11px] text-muted-foreground">Email + password runs Playwright CIAM. Email + OCC token skips CIAM login. Payment still uses Playwright on this hub. 10 users = 10 browsers. Same email stays serial.</p>
+                                <p className="text-[11px] text-muted-foreground">Saved on the hub. Pick an email on each order. Password is stored once and never shown again. Playwright still uses it when placing.</p>
                             </div>
-                            <div className="flex gap-2">
-                                <button
-                                    type="button"
-                                    disabled={customers.length >= 10}
-                                    onClick={() => patchCustomers([...customers, emptyCustomer()])}
-                                    className="text-[11px] font-bold text-sky-700 disabled:opacity-40"
-                                >
-                                    + Add customer
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={customers.filter(item => customerCanPlace(item)).length === 0 || orders[0]?.consignments.every(item => item.products.length === 0)}
-                                    onClick={() => {
-                                        const ready = customers.filter(item => customerCanPlace(item)).slice(0, 10);
-                                        const template = orders[0] || emptyOrder();
-                                        setOrders(ready.map((customer, index) => ({
-                                            ...cloneOrder(template),
-                                            userSource: 'account' as const,
-                                            email: customer.email.trim(),
-                                            password: customer.password,
-                                            accessToken: customer.accessToken,
-                                            copies: Math.max(1, template.copies || 1),
-                                            expanded: index === 0
-                                        })));
-                                    }}
-                                    className="text-[11px] font-bold"
-                                >
-                                    1 order per customer
-                                </button>
-                            </div>
+                            <button
+                                type="button"
+                                disabled={customers.filter(item => customerCanPlace(item)).length === 0 || orderLines(orders[0] || emptyOrder()).length === 0}
+                                onClick={() => {
+                                    const ready = customers.filter(item => customerCanPlace(item)).slice(0, 10);
+                                    const template = orders[0] || emptyOrder();
+                                    setOrders(ready.map((customer, index) => ({
+                                        ...cloneOrder(template),
+                                        userSource: 'account' as const,
+                                        email: customer.email.trim(),
+                                        password: '',
+                                        accessToken: '',
+                                        copies: Math.max(1, template.copies || 1),
+                                        expanded: index === 0
+                                    })));
+                                }}
+                                className="text-[11px] font-bold"
+                            >
+                                1 order per customer
+                            </button>
+                        </div>
+                        <div className="grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 items-end">
+                            <label className="space-y-1">
+                                <span className="text-[10px] font-bold uppercase text-muted-foreground">New user email</span>
+                                <input value={newEmail} onChange={e => setNewEmail(e.target.value)} placeholder="name@gmail.com" className="w-full p-2 text-xs border rounded-lg" />
+                            </label>
+                            <label className="space-y-1">
+                                <span className="text-[10px] font-bold uppercase text-muted-foreground">Password (shown only while adding)</span>
+                                <input type="password" value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="CIAM password" className="w-full p-2 text-xs border rounded-lg" />
+                            </label>
+                            <button
+                                type="button"
+                                disabled={!plausibleEmail(newEmail) || !newPassword.trim()}
+                                onClick={() => {
+                                    void savePlaceUser({ email: newEmail.trim(), password: newPassword })
+                                        .then(() => {
+                                            toast.success('User saved', newEmail.trim());
+                                            setNewEmail('');
+                                            setNewPassword('');
+                                            return refreshUsers();
+                                        })
+                                        .catch(error => toast.error('Save user failed', parseCommerceError(error)));
+                                }}
+                                className="px-3 py-2 text-[11px] font-bold rounded-lg bg-sky-600 text-white disabled:opacity-40"
+                            >
+                                Add user
+                            </button>
                         </div>
                         <div className="space-y-2">
-                            {customers.map((customer, index) => (
-                                <div key={customer.id} className="space-y-1">
-                                    <div className="grid grid-cols-[24px_1fr_1fr_auto] gap-2 items-center">
-                                        <span className="text-[10px] font-mono text-muted-foreground">{index + 1}</span>
-                                        <input
-                                            value={customer.email}
-                                            onChange={e => patchCustomers(customers.map(item => item.id === customer.id ? { ...item, email: e.target.value } : item))}
-                                            placeholder="CIAM email"
-                                            className="p-2 text-xs border rounded-lg"
-                                        />
-                                        <input
-                                            type="password"
-                                            value={customer.password}
-                                            onChange={e => patchCustomers(customers.map(item => item.id === customer.id ? { ...item, password: e.target.value } : item))}
-                                            placeholder="CIAM password (or use token)"
-                                            className="p-2 text-xs border rounded-lg"
-                                        />
+                            {customers.map(customer => (
+                                <div key={customer.email} className="rounded-lg border px-3 py-2 space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-xs font-semibold">{customer.email}</span>
+                                        <span className="text-[10px] text-emerald-700">{customer.hasPassword ? 'Password saved' : 'No password'}</span>
                                         <button
                                             type="button"
-                                            disabled={customers.length === 1}
-                                            onClick={() => patchCustomers(customers.filter(item => item.id !== customer.id))}
-                                            className="text-[11px] font-bold text-rose-600 disabled:opacity-30"
+                                            onClick={() => {
+                                                setChangingEmail(customer.email);
+                                                setChangingPassword('');
+                                            }}
+                                            className="ml-auto text-[11px] font-bold text-sky-700"
+                                        >
+                                            Change password
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                void deletePlaceUser(customer.email)
+                                                    .then(() => refreshUsers())
+                                                    .catch(error => toast.error('Remove failed', parseCommerceError(error)));
+                                            }}
+                                            className="text-[11px] font-bold text-rose-600"
                                         >
                                             Remove
                                         </button>
                                     </div>
-                                    <input
-                                        value={customer.accessToken}
-                                        onChange={e => patchCustomers(customers.map(item => item.id === customer.id ? { ...item, accessToken: e.target.value } : item))}
-                                        placeholder="OCC user token (optional — skips Playwright CIAM)"
-                                        className="ml-7 p-2 text-[11px] font-mono border rounded-lg w-[calc(100%-1.75rem)]"
-                                    />
+                                    {changingEmail === customer.email && (
+                                        <div className="flex flex-wrap gap-2">
+                                            <input
+                                                type="password"
+                                                value={changingPassword}
+                                                onChange={e => setChangingPassword(e.target.value)}
+                                                placeholder="New CIAM password"
+                                                className="flex-1 p-2 text-xs border rounded-lg"
+                                            />
+                                            <button
+                                                type="button"
+                                                disabled={!changingPassword.trim()}
+                                                onClick={() => {
+                                                    void updatePlaceUser({ email: customer.email, password: changingPassword })
+                                                        .then(() => {
+                                                            toast.success('Password updated', customer.email);
+                                                            setChangingEmail('');
+                                                            setChangingPassword('');
+                                                            return refreshUsers();
+                                                        })
+                                                        .catch(error => toast.error('Password update failed', parseCommerceError(error)));
+                                                }}
+                                                className="px-3 py-1.5 text-[11px] font-bold rounded-lg bg-sky-600 text-white disabled:opacity-40"
+                                            >
+                                                Save password
+                                            </button>
+                                            <button type="button" onClick={() => { setChangingEmail(''); setChangingPassword(''); }} className="text-[11px] font-bold">
+                                                Cancel
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -454,7 +561,6 @@ const PlaceOrder: React.FC = () => {
             <div className="sticky bottom-0 mt-4 border rounded-xl bg-card/95 backdrop-blur px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-4 text-[11px]">
                     <span><strong>{totals.copies}</strong> orders</span>
-                    <span><strong>{totals.consignments}</strong> consignments</span>
                     <span><strong>{totals.products}</strong> products</span>
                     <span><strong>{totals.uniqueUsers}</strong> customers</span>
                     {errors.length ? (

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { extractCiamCode } from './commerce/CommerceSessionBar';
 import {
     CommerceSession,
@@ -11,6 +12,7 @@ import { COMMERCE_SESSION_KEY, beginCiamReauth, channelOfSession, isLocalHybrisU
 
 const PENDING_CODE_KEY = 'ciamPendingCode';
 const CART_BIND_MS = 8000;
+const AFTER_SIGN_IN = '/commerce/search';
 
 type LoginResult =
     | { ok: true; href: string }
@@ -69,7 +71,7 @@ async function resolveCiamOccEnv(preferred: string): Promise<string> {
     if (env !== 'local') {
         return env;
     }
-    setLoginStatus('Checking local Hybris on localhost:9002…');
+    setLoginStatus('Checking local Hybris…');
     try {
         await commerceToken('local', readHubCommerceChannel('local'), 8000);
         persistHubEnv('local');
@@ -99,8 +101,8 @@ async function doCiamLogin(authCode: string): Promise<LoginResult> {
         if (ciam.reauth) {
             const existing = loggedInSession();
             if (existing) {
-                setLoginStatus(`Already signed in as ${existing.userId}. Opening login…`);
-                return { ok: true, href: '/commerce/login' };
+                setLoginStatus('Already signed in. Opening Search…');
+                return { ok: true, href: AFTER_SIGN_IN };
             }
             return {
                 ok: false,
@@ -123,21 +125,21 @@ async function doCiamLogin(authCode: string): Promise<LoginResult> {
         };
         saveSession(next);
         sessionStorage.removeItem('ciamAutoReauthAt');
-        setLoginStatus(`Signed in as ${next.userId}. Binding cart…`);
+        setLoginStatus('Signed in. Binding cart…');
         try {
             const bound = await bindCart(next);
             saveSession(bound);
-            setLoginStatus(`Logged in as ${bound.userId}. Opening login…`);
+            setLoginStatus('Signed in. Opening Search…');
         } catch {
-            setLoginStatus(`Logged in as ${next.userId}. Cart can be created on Login.`);
+            setLoginStatus('Signed in. Opening Search…');
         }
         sessionStorage.removeItem(PENDING_CODE_KEY);
-        return { ok: true, href: '/commerce/login' };
+        return { ok: true, href: AFTER_SIGN_IN };
     } catch (error) {
         const existing = loggedInSession();
         if (existing) {
-            setLoginStatus(`Already signed in as ${existing.userId}. Opening login…`);
-            return { ok: true, href: '/commerce/login' };
+            setLoginStatus('Already signed in. Opening Search…');
+            return { ok: true, href: AFTER_SIGN_IN };
         }
         return { ok: false, reauth: true, loginUrl, error: parseCommerceError(error) };
     }
@@ -153,18 +155,14 @@ function runCiamLogin(authCode: string): Promise<LoginResult> {
 }
 
 export const CiamLoginCapture: React.FC = () => {
-    const [status, setStatus] = useState('Reading CIAM redirect…');
+    const [status, setStatus] = useState('Signing you in…');
+    const [failed, setFailed] = useState(false);
 
     useEffect(() => {
         statusSink = setStatus;
         const authCode = extractCiamCode(window.location.href) || sessionStorage.getItem(PENDING_CODE_KEY) || '';
         if (!authCode) {
-            const existing = loggedInSession();
-            if (existing) {
-                window.location.replace('/commerce/login');
-                return;
-            }
-            setStatus('No ?code= on this URL. Use Login from Commerce Operations.');
+            window.location.replace(loggedInSession() ? AFTER_SIGN_IN : '/commerce/login');
             return;
         }
         sessionStorage.setItem(PENDING_CODE_KEY, authCode);
@@ -175,20 +173,31 @@ export const CiamLoginCapture: React.FC = () => {
                 window.location.replace(result.href);
                 return;
             }
-            setStatus(result.reauth ? 'CIAM code expired. Signing in again…' : result.error);
             persistHubEnv(readHubCommerceEnv());
-            if (result.reauth && !beginCiamReauth(result.loginUrl)) {
-                setStatus(result.error || 'CIAM login failed twice. Use Login again.');
+            if (result.reauth && beginCiamReauth(result.loginUrl)) {
+                setStatus('Session expired. Redirecting to CIAM…');
+                return;
             }
+            setFailed(true);
+            setStatus(result.error || 'Sign-in did not finish.');
         });
     }, []);
 
     return (
         <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-6">
             <div className="max-w-lg border rounded-xl bg-card p-6 space-y-3 shadow-sm">
-                <h1 className="text-lg font-bold">CIAM login (dev.ishopchangi.com)</h1>
+                <h1 className="text-lg font-bold inline-flex items-center gap-2">
+                    {!failed && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
+                    {failed ? 'Sign-in did not finish' : 'Signing you in'}
+                </h1>
                 <p className="text-sm text-muted-foreground whitespace-pre-wrap">{status}</p>
-                <a href="/commerce/login" className="text-xs text-primary font-semibold">Back to Login</a>
+                {failed ? (
+                    <a href={AFTER_SIGN_IN} className="text-xs text-primary font-semibold">
+                        Continue to Search
+                    </a>
+                ) : (
+                    <p className="text-[11px] text-muted-foreground">Do not click Login again. This page closes when sign-in completes.</p>
+                )}
             </div>
         </div>
     );

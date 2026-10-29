@@ -3,7 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { 
     Ban, LayoutDashboard, PlaySquare, History, Calendar, MonitorPlay, 
   ShoppingCart, LogIn, Search, Package, MapPin, Save, CreditCard, Receipt, Workflow, RotateCcw,
-  Mail, Files, Cloud,
+  Mail, Files, Cloud, FlaskConical,
   FolderGit2, Activity, ShieldAlert,
   Image, Video, FileJson, FileText, FileSpreadsheet,
   Network, Users2, ToggleLeft, Settings2, ShieldCheck, ClipboardCheck, Table2,
@@ -65,10 +65,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
       title: 'SAP Utilities',
       items: [
         { label: 'Trigger Emails', path: '/sap/emails', icon: Mail },
+        { label: 'Order Documents', path: '/sap/documents', icon: FileText },
         { label: 'Order Files', path: '/sap/files', icon: Files },
         { label: 'Order Inspector', path: '/sap/inspector', icon: Search },
         { label: 'Order Breakdown', path: '/sap/breakdown', icon: Table2 },
-        { label: 'Order Excel', path: '/sap/export', icon: FileSpreadsheet }
+        { label: 'Order Excel', path: '/sap/export', icon: FileSpreadsheet },
+        { label: 'Simulator', path: '/simulator', icon: FlaskConical }
       ]
     },
     {

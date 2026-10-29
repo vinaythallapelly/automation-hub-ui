@@ -329,7 +329,7 @@ function customerRowsAsLines(rows: SheetRow[]): SheetRow[] {
     })).filter(row => cell(row, 'email'));
 }
 
-function rowsToImport(fileName: string, rows: SheetRow[], existingCustomers: PlaceCustomer[]): ScenarioImport {
+export function rowsToImport(fileName: string, rows: SheetRow[], existingCustomers: PlaceCustomer[]): ScenarioImport {
     const warnings: string[] = [];
     const importedCustomers: PlaceCustomer[] = [];
     const orderMap = new Map<string, PlaceOrderDraft>();
@@ -417,8 +417,8 @@ function rowsToImport(fileName: string, rows: SheetRow[], existingCustomers: Pla
                 code: productCode || offerCode,
                 offerCode: offerCode || productCode,
                 name: cell(row, 'productname', 'name') || productId,
-                image: '',
-                qty: Math.max(1, intValue(row, 'qty', 1) || intValue(row, 'quantity', 1))
+                qty: Math.max(1, intValue(row, 'qty', 1) || intValue(row, 'quantity', 1)),
+                checkoutType
             });
         }
     });

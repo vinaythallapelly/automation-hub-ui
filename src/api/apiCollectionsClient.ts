@@ -6,7 +6,9 @@ import {
     COMMERCE_SESSION_KEY,
     canonicalCommerceEnv,
     channelOfSession,
-    readHubCommerceLang
+    persistHubChannel,
+    readHubCommerceLang,
+    type CommerceChannel
 } from '../lib/hubEnv';
 import type { ApiCollection, ApiRequest } from '../lib/base44';
 
@@ -82,6 +84,44 @@ export function collectionVars(envVars: Record<string, string> = {}): Collection
     return { ...merged, ...sessionVars };
 }
 
+export function captureTokenFromResponse(raw: string, hint?: { name?: string; body?: string }): boolean {
+    let parsed: Record<string, unknown>;
+    try {
+        parsed = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+        return false;
+    }
+    const token = String(parsed.token || parsed.access_token || parsed.guestToken || parsed.accessToken || '');
+    if (!token) {
+        return false;
+    }
+    let session: Record<string, unknown> = {};
+    try {
+        session = JSON.parse(localStorage.getItem(COMMERCE_SESSION_KEY) || '{}') as Record<string, unknown>;
+    } catch {
+        session = {};
+    }
+    const hintText = `${hint?.name || ''} ${hint?.body || ''}`.toLowerCase();
+    const channelRaw = String(parsed.channel || (hintText.includes('wechat') ? 'wechat' : hintText.includes('isc') ? 'isc' : ''));
+    const channel = (channelRaw === 'wechat' ? 'wechat' : channelRaw === 'isc' ? 'isc' : '') as CommerceChannel | '';
+    const next = {
+        ...session,
+        token,
+        accessToken: token,
+        guestToken: token,
+        clientId: parsed.clientId || session.clientId
+    };
+    if (parsed.userId) {
+        next.userId = parsed.userId;
+    }
+    if (channel) {
+        next.channel = channel;
+        persistHubChannel(channel, { clearSession: false });
+    }
+    localStorage.setItem(COMMERCE_SESSION_KEY, JSON.stringify(next));
+    return true;
+}
+
 export function substitute(template: string, vars: CollectionVars): string {
     return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
         const value = vars[key];
@@ -121,14 +161,22 @@ function pretty(raw: string): string {
     }
 }
 
-export async function sendCollectionRequest(input: {
+export interface ResolvedCollectionRequest {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+    body: string;
+    kind: string;
+}
+
+export function previewCollectionRequest(input: {
     collection: ApiCollection;
     request: ApiRequest;
     body?: string;
     headers?: Record<string, string>;
     path?: string;
     vars?: CollectionVars;
-}): Promise<SendResult> {
+}): ResolvedCollectionRequest {
     const vars = input.vars || collectionVars();
     const method = input.request.method;
     const rawTarget = input.path ?? input.request.url ?? input.request.path;
@@ -142,7 +190,21 @@ export async function sendCollectionRequest(input: {
     const rawBody = input.body ?? input.request.body ?? '';
     const body = rawBody ? substitute(rawBody, vars) : '';
     const kind = input.collection.kind || (path.startsWith('/') && !path.startsWith('//') ? 'hub' : 'proxy');
-    const target = path.startsWith('http') || path.includes('{{') ? path : joinUrl(base, path);
+    const url = path.startsWith('http') || path.includes('{{') ? path : joinUrl(base, path);
+    return { method, url, headers, body, kind };
+}
+
+export async function sendCollectionRequest(input: {
+    collection: ApiCollection;
+    request: ApiRequest;
+    body?: string;
+    headers?: Record<string, string>;
+    path?: string;
+    vars?: CollectionVars;
+}): Promise<SendResult> {
+    const resolved = previewCollectionRequest(input);
+    const { method, headers, body, kind } = resolved;
+    const target = resolved.url;
 
     if (kind !== 'hub' && !target.startsWith('/')) {
         if (isPlaceholderHost(target) || /YOUR-[A-Z0-9-]+-HOST/i.test(target) || target.includes('{{')) {
@@ -175,7 +237,7 @@ export async function sendCollectionRequest(input: {
         };
     }
 
-    const hubPath = joinUrl('', path);
+    const hubPath = joinUrl('', target);
     const init: RequestInit = { method, headers };
     if (method !== 'GET' && body) {
         init.body = body;

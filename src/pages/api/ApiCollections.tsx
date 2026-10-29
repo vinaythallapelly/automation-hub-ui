@@ -11,7 +11,9 @@ import {
   PlaySquare,
   Save,
   Send,
-  ShieldCheck
+  ShieldCheck,
+  Terminal,
+  Upload
 } from 'lucide-react';
 import { ApiCollection, ApiRequest } from '../../lib/base44';
 import { toast } from '../../components/ui/Toast';
@@ -20,17 +22,31 @@ import {
   createCollection,
   createRequest,
   fetchCatalog,
+  importCatalog,
   saveCollection,
+  saveEnvironment,
   saveRequest,
   type CatalogEnvironment
 } from '../../api/catalogApi';
 import {
+  captureTokenFromResponse,
   collectionVars,
   downloadJson,
   groupByFolder,
+  previewCollectionRequest,
   sendCollectionRequest,
   toPostmanCollection
 } from '../../api/apiCollectionsClient';
+import {
+  curlToRequest,
+  looksLikeCurl,
+  parseCurl,
+  parseImport,
+  toCurlCommand,
+  type ImportedCollection
+} from '../../api/apiCollectionsImport';
+import { CatalogEnvSwitcher } from './CatalogEnvSwitcher';
+import { CatalogImportModal } from './CatalogImportModal';
 
 function methodBadge(method: string) {
   switch (method) {
@@ -80,6 +96,10 @@ export const ApiCollections: React.FC = () => {
   const [requestOpen, setRequestOpen] = useState(() => localStorage.getItem('hub.api.requestOpen') !== 'false');
   const [envId, setEnvId] = useState(localStorage.getItem('hub.apiCatalog.env') || 'uat');
   const [search, setSearch] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [requestTab, setRequestTab] = useState<'builder' | 'curl'>('builder');
+  const [curlOverride, setCurlOverride] = useState<string | null>(null);
+  const [tokenTick, setTokenTick] = useState(0);
   const [secretDraft, setSecretDraft] = useState({
     trexApiKey: localStorage.getItem('hub.trexApiKey') || '',
     atlasApiKey: localStorage.getItem('hub.atlasApiKey') || localStorage.getItem('hub.atlasToken') || '',
@@ -94,7 +114,29 @@ export const ApiCollections: React.FC = () => {
   const collections = catalog?.collections ?? [];
   const environments: CatalogEnvironment[] = catalog?.environments ?? [];
   const envVars = environments.find(item => item.id === envId)?.variables || {};
-  const vars = useMemo(() => collectionVars(envVars), [envId, catalog, selectedReq, isSending]);
+  const vars = useMemo(() => collectionVars(envVars), [envId, catalog, selectedReq, isSending, tokenTick]);
+  const generatedCurl = useMemo(() => {
+    if (!selectedCol || !selectedReq) {
+      return '';
+    }
+    const path = looksLikeCurl(reqPath) ? (selectedReq.url || selectedReq.path) : reqPath;
+    const preview = previewCollectionRequest({
+      collection: { ...selectedCol, base_url: baseUrl },
+      request: selectedReq,
+      path,
+      body: reqBody,
+      headers: parseHeaders(reqHeaders),
+      vars
+    });
+    const url = preview.url.startsWith('/') ? `${window.location.origin}${preview.url}` : preview.url;
+    return toCurlCommand({ ...preview, url });
+  }, [selectedCol, selectedReq, baseUrl, reqPath, reqBody, reqHeaders, vars]);
+  const curlText = curlOverride ?? generatedCurl;
+
+  useEffect(() => {
+    setCurlOverride(null);
+    setRequestTab('builder');
+  }, [selectedReq?.id, selectedCol?.id]);
 
   useEffect(() => {
     if (collections.length > 0 && !selectedCol) {
@@ -160,19 +202,56 @@ export const ApiCollections: React.FC = () => {
     }
   };
 
+  const applyCurlToEditor = (raw: string) => {
+    const parsed = curlToRequest(parseCurl(raw));
+    setWorkspacePath(parsed.url);
+    setReqBody(parsed.body);
+    setReqHeaders(JSON.stringify(parsed.headers || {}, null, 2));
+    setCurlOverride(null);
+    setSelectedReq(prev => prev ? {
+      ...prev,
+      method: parsed.method,
+      path: parsed.path,
+      url: parsed.url,
+      headers: parsed.headers,
+      body: parsed.body
+    } : prev);
+    return parsed;
+  };
+
   const executeRequestMutation = useMutation({
     mutationFn: async () => {
       if (!selectedCol || !selectedReq) {
         return;
       }
       setIsSending(true);
-      const collection = { ...selectedCol, base_url: baseUrl };
+      let request = selectedReq;
+      let path = reqPath;
+      let body = reqBody;
+      let headers = parseHeaders(reqHeaders);
+      const curlSource = requestTab === 'curl' && curlOverride
+        ? curlOverride
+        : (looksLikeCurl(reqPath) ? reqPath : '');
+      if (curlSource) {
+        const parsed = applyCurlToEditor(curlSource);
+        request = {
+          ...selectedReq,
+          method: parsed.method,
+          path: parsed.path,
+          url: parsed.url,
+          headers: parsed.headers,
+          body: parsed.body
+        };
+        path = parsed.url;
+        body = parsed.body;
+        headers = parsed.headers;
+      }
       return sendCollectionRequest({
-        collection,
-        request: selectedReq,
-        path: reqPath,
-        body: reqBody,
-        headers: parseHeaders(reqHeaders),
+        collection: { ...selectedCol, base_url: baseUrl },
+        request,
+        path,
+        body,
+        headers,
         vars
       });
     },
@@ -185,7 +264,13 @@ export const ApiCollections: React.FC = () => {
       setResponseBody(data.body);
       setResponseUrl(data.url);
       if (data.status >= 200 && data.status < 300) {
-        toast.success(`Request completed: ${data.status}`);
+        const tokenCall = /token/i.test(`${selectedReq?.folder || ''} ${selectedReq?.name || ''}`);
+        if (tokenCall && captureTokenFromResponse(data.body, { name: selectedReq?.name, body: reqBody })) {
+          setTokenTick(n => n + 1);
+          toast.success(`Request completed: ${data.status} · token stored for later calls`);
+        } else {
+          toast.success(`Request completed: ${data.status}`);
+        }
       } else {
         toast.error(`Request returned ${data.status}`);
       }
@@ -318,6 +403,65 @@ export const ApiCollections: React.FC = () => {
     toast.success('Postman v2.1 collection downloaded');
   };
 
+  const toApiCollection = (col: ImportedCollection): ApiCollection => ({
+    id: col.id || '',
+    name: col.name,
+    description: col.description,
+    base_url: col.base_url,
+    environment_id: col.environment_id,
+    kind: col.kind,
+    requests: col.requests
+  });
+
+  const handleImport = async (raw: string) => {
+    const parsed = parseImport(raw);
+    if (parsed.kind === 'curl') {
+      let col = selectedCol;
+      if (!col) {
+        col = await createCollection({ name: 'Imported', description: 'Requests pasted from cURL', kind: 'proxy' });
+      }
+      const saved = await createRequest(col.id, {
+        name: parsed.request.name,
+        method: parsed.request.method,
+        path: parsed.request.path,
+        url: parsed.request.url,
+        headers: parsed.request.headers,
+        body: parsed.request.body,
+        folder: parsed.request.folder,
+        expected_status: parsed.request.expected_status,
+        description: parsed.request.description
+      });
+      await queryClient.invalidateQueries({ queryKey: ['apiCatalog'] });
+      handleSelectRequest({ ...col, requests: [...(col.requests || []), saved] }, saved);
+      toast.success(`cURL saved to ${col.name} in catalog.json`);
+      return;
+    }
+    if (parsed.kind === 'environment') {
+      const saved = await saveEnvironment(parsed.environment);
+      await queryClient.invalidateQueries({ queryKey: ['apiCatalog'] });
+      setEnvId(saved.id);
+      localStorage.setItem('hub.apiCatalog.env', saved.id);
+      toast.success(`Environment "${saved.name}" saved to catalog.json`);
+      return;
+    }
+    const incomingCollections = parsed.collections.map(toApiCollection);
+    const incomingEnvironments = parsed.kind === 'catalog' ? parsed.environments : [];
+    const updated = await importCatalog({
+      collections: incomingCollections,
+      environments: incomingEnvironments
+    });
+    await queryClient.invalidateQueries({ queryKey: ['apiCatalog'] });
+    const importedName = incomingCollections[0]?.name;
+    const first = updated.collections.find(col => col.name === importedName) || updated.collections[0];
+    if (first?.requests[0]) {
+      handleSelectRequest(first, first.requests[0]);
+    } else if (first) {
+      handleSelectCollection(first);
+    }
+    const count = incomingCollections.reduce((n, col) => n + col.requests.length, 0);
+    toast.success(`Imported ${incomingCollections.length} collection(s), ${count} request(s) into catalog.json`);
+  };
+
   const saveSecrets = () => {
     localStorage.setItem('hub.trexApiKey', secretDraft.trexApiKey);
     localStorage.setItem('hub.atlasApiKey', secretDraft.atlasApiKey);
@@ -348,18 +492,27 @@ export const ApiCollections: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2 self-start flex-wrap">
-          <select
-            value={envId}
-            onChange={e => {
-              setEnvId(e.target.value);
-              localStorage.setItem('hub.apiCatalog.env', e.target.value);
+          <CatalogEnvSwitcher
+            environments={environments}
+            envId={envId}
+            onSelect={id => {
+              setEnvId(id);
+              localStorage.setItem('hub.apiCatalog.env', id);
             }}
-            className="px-2 py-1.5 border rounded-lg text-xs bg-background"
+            onSave={async environment => {
+              const saved = await saveEnvironment(environment);
+              await queryClient.invalidateQueries({ queryKey: ['apiCatalog'] });
+              toast.success(`Environment "${saved.name}" saved to catalog.json`);
+              return saved;
+            }}
+          />
+          <button
+            onClick={() => setImportOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 border rounded-lg hover:bg-accent text-xs font-semibold text-foreground"
           >
-            {environments.map(item => (
-              <option key={item.id} value={item.id}>{item.name}</option>
-            ))}
-          </select>
+            <Upload className="w-4 h-4" />
+            Import
+          </button>
           <button
             onClick={handleExport}
             className="flex items-center gap-1.5 px-3 py-1.5 border rounded-lg hover:bg-accent text-xs font-semibold text-foreground"
@@ -509,6 +662,17 @@ export const ApiCollections: React.FC = () => {
                     {requestOpen ? 'Collapse request' : 'Expand request'}
                   </button>
                   <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(curlText);
+                      toast.success('cURL copied');
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-2 border rounded-lg text-xs font-semibold hover:bg-accent"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy cURL
+                  </button>
+                  <button
                     disabled={isSending}
                     onClick={() => executeRequestMutation.mutate()}
                     className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/95 text-primary-foreground text-xs font-semibold rounded-lg shadow-sm disabled:opacity-50"
@@ -537,6 +701,54 @@ export const ApiCollections: React.FC = () => {
                   ))}
                 </div>
 
+                <div className="flex items-center gap-1 border-b">
+                  <button
+                    type="button"
+                    onClick={() => setRequestTab('builder')}
+                    className={`px-3 py-1.5 text-[11px] font-semibold border-b-2 -mb-px ${
+                      requestTab === 'builder' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground'
+                    }`}
+                  >
+                    Request
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRequestTab('curl')}
+                    className={`px-3 py-1.5 text-[11px] font-semibold border-b-2 -mb-px flex items-center gap-1 ${
+                      requestTab === 'curl' ? 'border-primary text-primary' : 'border-transparent text-muted-foreground'
+                    }`}
+                  >
+                    <Terminal className="w-3 h-3" />
+                    cURL
+                  </button>
+                </div>
+
+                {requestTab === 'curl' ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] text-muted-foreground">
+                        Copy to a terminal, or paste a curl command here and Send. Variables are already substituted for the active environment.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(curlText);
+                          toast.success('cURL copied');
+                        }}
+                        className="flex items-center gap-1 px-2 py-1 border rounded-md text-[10px] font-semibold hover:bg-accent"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Copy
+                      </button>
+                    </div>
+                    <textarea
+                      value={curlText}
+                      onChange={e => setCurlOverride(e.target.value)}
+                      className="w-full p-3 font-mono text-[11px] bg-slate-950 text-slate-100 border rounded-lg h-56 resize-y"
+                    />
+                  </div>
+                ) : (
+                <>
                 <div className="space-y-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Base URL</span>
                   <div className="flex gap-2">
@@ -561,6 +773,7 @@ export const ApiCollections: React.FC = () => {
                   <input
                     value={reqPath}
                     onChange={e => setWorkspacePath(e.target.value)}
+                    placeholder="{{occWs}}/cag/... or paste curl and Send"
                     className="w-full p-2 text-xs font-mono border rounded-lg bg-background"
                   />
                 </div>
@@ -632,6 +845,8 @@ export const ApiCollections: React.FC = () => {
                     </button>
                   </div>
                 )}
+                </>
+                )}
                 </div>
                 )}
               </div>
@@ -697,6 +912,13 @@ export const ApiCollections: React.FC = () => {
           )}
         </div>
       </div>
+
+      <CatalogImportModal
+        open={importOpen}
+        collectionName={selectedCol?.name}
+        onClose={() => setImportOpen(false)}
+        onImport={handleImport}
+      />
 
       {createColOpen && (
         <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setCreateColOpen(false)}>

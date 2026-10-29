@@ -8,6 +8,7 @@ import {
     COMMERCE_CHECKOUT_KEY,
     CartEntry,
     CartGroup,
+    CartShopGroup,
     CommerceSession,
     DeliveryDetail,
     SavedAddress,
@@ -17,11 +18,15 @@ import {
     asAddresses,
     asCart,
     asCartGroups,
+    asCollectionDetails,
     asText,
     asEntries,
     asFlights,
     asShippingOptions,
     buildShippingOptionsPayload,
+    shippingOptionsCoverAllModes,
+    CollectionDetail,
+    shopDisplayName,
     cartCheckoutTypes,
     cartGroupTitle,
     commerceAddresses,
@@ -74,6 +79,7 @@ type DeliveryPick = {
     addressLabel?: string;
     optionPrice?: string;
     optionFee?: Money | number;
+    shippingModeCount?: number;
     shippingOptions?: Array<{ code?: string; deliveryDetail: Record<string, unknown> }>;
     firstName: string;
     lastName: string;
@@ -201,15 +207,22 @@ function prettyDate(iso: string) {
     return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', weekday: 'short' });
 }
 
-function landsideSlots(point: CartGroup['collectionPoint']) {
-    const raw = point?.availableTimeSlots || [];
+function landsideSlots(point: CartGroup['collectionPoint'] | CollectionDetail | undefined) {
+    const collectionSlots = (point as CollectionDetail | undefined)?.availableCollectionSlots || [];
+    if (collectionSlots.length) {
+        return collectionSlots.map(slot => ({
+            code: slot.code || slot.name || 'Slot',
+            name: slot.name || slot.code || 'Slot'
+        }));
+    }
+    const raw = (point as CartGroup['collectionPoint'] | undefined)?.availableTimeSlots || [];
     if (raw.length) {
         return raw.map(slot => ({
             code: slot.code || slot.name || `${slot.startTime || ''}-${slot.endTime || ''}`,
             name: slot.name || [slot.startTime, slot.endTime].filter(Boolean).join(' - ') || slot.code || 'Slot'
         }));
     }
-    const fallback = point?.earliestCollectionTimeSlot;
+    const fallback = (point as CartGroup['collectionPoint'] | undefined)?.earliestCollectionTimeSlot;
     return fallback ? [{ code: fallback, name: fallback }] : [{ code: '12PM-9PM', name: '12 PM - 9 PM' }];
 }
 
@@ -277,7 +290,7 @@ export const CommerceCheckout1: React.FC = () => {
     const entries = asEntries(cart);
     const itemCount = Number(cart?.totalItems || cart?.totalUnitCount || entries.length || 0);
     const landsideGroup = groups.find(group => group.checkoutType === 'LANDSIDE');
-    const deliveryGroup = groups.find(group => (group.checkoutType || '').startsWith('HOMEDELIVERY'));
+    const homeGroups = groups.filter(group => (group.checkoutType || '').startsWith('HOMEDELIVERY'));
     const warnings = Array.isArray(cart?.warningMessages) ? cart.warningMessages as string[] : [];
     const landsideBanner = landsideGroup?.collectionPoint
         ? `Item must be collected at ${landsideGroup.collectionPoint.name || 'the collection counter'} between ${landsideGroup.collectionPoint.earliestCollectionTimeSlot || 'opening hours'}${landsideGroup.collectionPoint.earliestCollectionDate ? ` on ${prettyDate(landsideGroup.collectionPoint.earliestCollectionDate)}` : ''}; otherwise order will be cancelled and a refund will be issued.`
@@ -300,7 +313,7 @@ export const CommerceCheckout1: React.FC = () => {
             if (showArrival && draft.arrival.flightNumber) {
                 await commerceSaveFlight(session, 'ARRIVAL', draft.arrival.flightNumber, draft.arrival.scheduledTime, draft.arrival.flightDate);
             }
-            if (showDelivery && draft.delivery.addressId && draft.delivery.shippingCode && draft.delivery.detailCode) {
+            if (showDelivery && draft.delivery.addressId) {
                 const shippingOptions = (draft.delivery.shippingOptions && draft.delivery.shippingOptions.length
                     ? draft.delivery.shippingOptions
                     : buildShippingOptionsPayload([], {
@@ -310,10 +323,16 @@ export const CommerceCheckout1: React.FC = () => {
                         deliverySlot: draft.delivery.deliverySlot
                     }));
                 if (!shippingOptions.length) {
-                    throw new Error('Choose a delivery option and date before saving.');
+                    throw new Error('Choose a delivery option and date for every shipping mode before saving.');
                 }
                 await commerceSaveDelivery(session, {
                     addressId: draft.delivery.addressId,
+                    firstName: draft.delivery.firstName,
+                    lastName: draft.delivery.lastName,
+                    line1: draft.delivery.line1,
+                    postalCode: draft.delivery.postalCode,
+                    phone: draft.delivery.phone,
+                    town: draft.delivery.town,
                     shippingOptions
                 });
                 setCart(asCart(await commerceGetCart(session)));
@@ -339,7 +358,7 @@ export const CommerceCheckout1: React.FC = () => {
         <CommerceFrame
             hook={hook}
             title="Checkout 1"
-            subtitle="Collection: flight, home delivery, and landside from the cart. Save and continue goes to payment."
+            subtitle="Collection for this cart: flights, then Regular Delivery from getDeliveryOptions (one row per shipping mode). Save and continue goes to payment."
             allowNext={canContinue}
             nextBlockedReason={blockedMessage}
         >
@@ -363,10 +382,6 @@ export const CommerceCheckout1: React.FC = () => {
                         <FlightPicker
                             session={session}
                             flightType="ARRIVAL"
-                            heading={types.includes('ARRIVAL') ? undefined : 'Arrival flight'}
-                            hint={types.includes('HOMEDELIVERYTRAVELLER') && !types.includes('ARRIVAL')
-                                ? 'Traveller home delivery needs your arrival flight, then a Singapore address and delivery slot.'
-                                : undefined}
                             value={draft.arrival}
                             onChange={next => saveDraft(prev => ({ ...prev, arrival: next }))}
                         />
@@ -374,13 +389,14 @@ export const CommerceCheckout1: React.FC = () => {
                     {showDelivery && session && (
                         <DeliveryPanel
                             session={session}
-                            group={deliveryGroup}
+                            groups={homeGroups}
                             value={draft.delivery}
                             onChange={next => saveDraft(prev => ({ ...prev, delivery: next }))}
                         />
                     )}
                     {showLandside && (
                         <LandsidePanel
+                            session={session}
                             group={landsideGroup}
                             value={draft.landside}
                             onChange={next => saveDraft(prev => ({ ...prev, landside: next }))}
@@ -406,8 +422,8 @@ export const CommerceCheckout1: React.FC = () => {
                     />
                     <div className="border rounded-xl bg-card p-4 space-y-3">
                     <h4 className="text-sm font-bold">My Shopping Bag ({itemCount})</h4>
-                    {groups.map(group => (
-                        <BagGroup key={group.checkoutType} group={group} />
+                    {groups.map((group, index) => (
+                        <BagGroup key={`${group.checkoutType || 'group'}:${index}`} group={group} />
                     ))}
                     </div>
                 </aside>
@@ -485,8 +501,8 @@ function FlightPicker({
     const arrival = flightType === 'ARRIVAL';
     const title = heading || (arrival ? 'Pick up on Arrival' : 'Pick up at Departure');
     const copy = hint || (arrival
-        ? 'For collection on arrival, please proceed to the iShopChangi Collection Centre at the Baggage Claim hall after clearing immigration.'
-        : 'For departure collection, proceed to the iShopChangi Collection Centre located in the departure transit hall after clearing immigration.');
+        ? 'For collection on arrival, please proceed to the respective shops at the Baggage Claim hall after clearing immigration. Please note that only dates that apply to all items in cart will be available for selection.'
+        : 'For departing flights, our Collection Centre are located near the GST Refund Counter after immigration.');
     const [query, setQuery] = useState(value.flightConfirmed ? value.flightNumber : '');
     const [hits, setHits] = useState<ScheduledFlight[]>([]);
     const [picked, setPicked] = useState<ScheduledFlight | null>(null);
@@ -632,29 +648,70 @@ function FlightPicker({
     );
 }
 
+function pairShippingToShops(options: ShippingOption[], groups: CartGroup[]) {
+    const shops = groups.flatMap(group => group.entryGroups || []);
+    const used = new Set<number>();
+    return options.map(option => {
+        const needle = `${option.merchant || ''} ${option.shopName || ''}`.trim().toLowerCase();
+        const matchIndex = shops.findIndex((shop, shopIndex) => {
+            if (used.has(shopIndex)) {
+                return false;
+            }
+            const name = shopDisplayName(shop).toLowerCase();
+            return Boolean(needle && name && (needle === name || needle.includes(name) || name.includes(needle)));
+        });
+        const fallback = matchIndex < 0 ? shops.findIndex((_, shopIndex) => !used.has(shopIndex)) : matchIndex;
+        if (fallback >= 0) {
+            used.add(fallback);
+            return { option, shops: [shops[fallback]] };
+        }
+        return { option, shops: [] as CartShopGroup[] };
+    });
+}
+
+function shipperLabel(option: ShippingOption, shops: CartShopGroup[]) {
+    const fromOption = asText(option.shopName) || asText(option.merchant);
+    const fromShop = shopDisplayName(shops[0]);
+    return fromOption || fromShop || asText(option.code) || 'Shipper';
+}
+
 function DeliveryPanel({
     session,
-    group,
+    groups,
     value,
     onChange
 }: {
     session: CommerceSession;
-    group?: CartGroup;
+    groups: CartGroup[];
     value: DeliveryPick;
     onChange: (next: DeliveryPick) => void;
 }) {
     const [options, setOptions] = useState<ShippingOption[]>([]);
     const [addresses, setAddresses] = useState<SavedAddress[]>([]);
-    const [slotOpen, setSlotOpen] = useState(false);
+    const [slotOptionCode, setSlotOptionCode] = useState('');
     const [adding, setAdding] = useState(false);
-    const shipper = asText(group?.entryGroups?.[0]?.merchant) || 'iShopChangi';
-    const details = options.flatMap(option => (option.deliveryDetails || []).map(detail => ({ option, detail })));
-    const selected = details.find(row => row.detail.code === value.detailCode && row.option.code === value.shippingCode) || details.find(row => row.detail.code === value.detailCode);
-    const slots = selected?.detail.availableDeliverySlots || [];
-    const needsSlot = slots.length > 0;
+    const pairs = pairShippingToShops(options, groups);
+    const slotOption = options.find(option => option.code === slotOptionCode) || options.find(option => option.code === value.shippingCode);
+    const slotDetail = (slotOption?.deliveryDetails || []).find(detail => {
+        const row = (value.shippingOptions || []).find(item => item.code === slotOption?.code);
+        return detail.code === asText(row?.deliveryDetail?.code) || detail.code === value.detailCode;
+    }) || slotOption?.deliveryDetails?.[0];
+    const slots = slotDetail?.availableDeliverySlots || [];
+    const ready = shippingOptionsCoverAllModes(options, value.shippingOptions);
 
     useEffect(() => {
-        commerceDelivery(session).then(payload => setOptions(asShippingOptions(payload))).catch(error => toast.error('Delivery options', parseCommerceError(error)));
+        commerceDelivery(session)
+            .then(payload => {
+                const next = asShippingOptions(payload);
+                setOptions(next);
+                const shippingOptions = buildShippingOptionsPayload(next, {}, value.shippingOptions || []);
+                onChange({
+                    ...value,
+                    shippingOptions,
+                    shippingModeCount: next.length
+                });
+            })
+            .catch(error => toast.error('Delivery options', parseCommerceError(error)));
         commerceAddresses(session).then(payload => setAddresses(asAddresses(payload))).catch(() => setAddresses([]));
     }, [session.token]);
 
@@ -666,6 +723,7 @@ function DeliveryPanel({
             deliveryDate: detail.earliestDeliveryDate || detail.latestDeliveryDate || value.deliveryDate,
             deliverySlot: needsSlot ? '' : (firstActiveSlot(detail)?.code || '')
         };
+        const shippingOptions = buildShippingOptionsPayload(options, pick, value.shippingOptions || []);
         const next: DeliveryPick = {
             ...value,
             confirmed: false,
@@ -677,32 +735,37 @@ function DeliveryPanel({
             deliverySlotLabel: needsSlot ? '' : (firstActiveSlot(detail)?.name || ''),
             optionPrice: money(detail.price || detail.deliveryCost),
             optionFee: detail.price || detail.deliveryCost,
-            shippingOptions: buildShippingOptionsPayload(options, pick)
+            shippingModeCount: options.length,
+            shippingOptions
         };
         onChange(next);
         if (needsSlot) {
-            setSlotOpen(true);
+            setSlotOptionCode(option.code || '');
         }
     };
 
     const confirmSlot = (date: string, slotCode: string, slotLabel: string) => {
+        const shippingCode = slotOptionCode || value.shippingCode;
         const shippingOptions = buildShippingOptionsPayload(options, {
-            shippingCode: value.shippingCode,
-            detailCode: value.detailCode,
+            shippingCode,
+            detailCode: slotDetail?.code || value.detailCode,
             deliveryDate: date,
             deliverySlot: slotCode
-        });
+        }, value.shippingOptions || []);
         onChange({
             ...value,
+            shippingCode,
+            detailCode: slotDetail?.code || value.detailCode,
             deliveryDate: date,
             deliverySlot: slotCode,
             deliverySlotLabel: slotLabel,
             shippingOptions,
-            optionFee: selected?.detail.price || selected?.detail.deliveryCost || value.optionFee,
-            optionPrice: money(selected?.detail.price || selected?.detail.deliveryCost || value.optionFee),
-            confirmed: Boolean(value.addressId)
+            shippingModeCount: options.length,
+            optionFee: slotDetail?.price || slotDetail?.deliveryCost || value.optionFee,
+            optionPrice: money(slotDetail?.price || slotDetail?.deliveryCost || value.optionFee),
+            confirmed: Boolean(value.addressId) && shippingOptionsCoverAllModes(options, shippingOptions)
         });
-        setSlotOpen(false);
+        setSlotOptionCode('');
     };
 
     const pickAddress = (address: SavedAddress) => {
@@ -717,7 +780,6 @@ function DeliveryPanel({
                 deliveryDate: value.deliveryDate,
                 deliverySlot: value.deliverySlot
             });
-        const ready = Boolean(value.detailCode && (!needsSlot || value.deliverySlot));
         onChange({
             ...value,
             addressId: address.id,
@@ -729,7 +791,8 @@ function DeliveryPanel({
             phone: asText(address.phone) || asText(address.cellphone) || value.phone,
             town: asText(address.town) || value.town,
             shippingOptions,
-            confirmed: ready
+            shippingModeCount: options.length || value.shippingModeCount,
+            confirmed: shippingOptionsCoverAllModes(options, shippingOptions)
         });
     };
 
@@ -767,42 +830,84 @@ function DeliveryPanel({
                 )}
             </div>
             {value.confirmed ? (
-                <div className="border rounded-lg p-3 space-y-1 text-xs">
-                    <p className="text-[10px] text-muted-foreground">Shipped by: {shipper}</p>
-                    <p className="font-semibold">{value.detailName}</p>
-                    <p>{value.deliverySlotLabel ? `Deliver on ${prettyDate(value.deliveryDate || '')} (${value.deliverySlotLabel})` : `Deliver by ${prettyDate(value.deliveryDate || '')}`}</p>
-                    <p className="text-muted-foreground">{asText(value.addressLabel)} · {asText(value.line1)}</p>
-                    {value.optionPrice && value.optionPrice !== '—' && <p>Fee: {value.optionPrice}</p>}
+                <div className="space-y-3 text-xs">
+                    {pairs.map(({ option, shops }) => {
+                        const row = (value.shippingOptions || []).find(item => item.code === option.code);
+                        return (
+                            <div key={option.code} className="border rounded-lg p-3 space-y-1">
+                                <p className="text-[10px] text-muted-foreground">Shipped by {shipperLabel(option, shops)}</p>
+                                <p className="font-semibold">{asText(option.name) || asText(row?.deliveryDetail?.code)}</p>
+                                <p>{asText(row?.deliveryDetail?.deliverySlot)
+                                    ? `${prettyDate(asText(row?.deliveryDetail?.deliveryDate))} (${asText(row?.deliveryDetail?.deliverySlot)})`
+                                    : `Deliver by ${prettyDate(asText(row?.deliveryDetail?.deliveryDate))}`}</p>
+                            </div>
+                        );
+                    })}
+                    {asText(value.line1) && (
+                        <p className="text-muted-foreground">{asText(value.addressLabel)} · {asText(value.line1)}</p>
+                    )}
                 </div>
             ) : (
                 <>
-                    <div className="space-y-2">
+                    <div className="space-y-4">
                         <p className="text-xs font-semibold">Delivery Option</p>
-                        <p className="text-[10px] text-muted-foreground">Shipped by: {shipper}{value.deliveryDate ? ` · Deliver on ${prettyDate(value.deliveryDate)}${value.deliverySlotLabel ? ` (${value.deliverySlotLabel})` : ''}` : ''}</p>
-                        <div className="grid sm:grid-cols-3 gap-2">
-                            {details.map(row => {
-                                const active = row.detail.code === value.detailCode && row.option.code === value.shippingCode;
-                                        const price = money(row.detail.price || row.detail.deliveryCost);
-                                return (
-                                    <button
-                                        type="button"
-                                        key={`${row.option.code}:${row.detail.code}`}
-                                        onClick={() => pickDetail(row.option, row.detail)}
-                                        className={`text-left border rounded-lg p-2 text-[11px] ${active ? 'border-primary bg-primary/5' : ''}`}
-                                    >
-                                        <p className="font-semibold">{asText(row.detail.name) || asText(row.detail.code)}</p>
-                                        {price !== '—' && Number(row.detail.price?.value || 0) > 0 && <p>{price}</p>}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        {needsSlot && (
-                            <button type="button" disabled={!value.detailCode} onClick={() => setSlotOpen(true)} className="px-3 py-2 bg-primary text-primary-foreground text-[11px] font-bold rounded-lg disabled:opacity-40">
-                                Select timeslot
-                            </button>
-                        )}
+                        {pairs.map(({ option, shops }) => {
+                            const row = (value.shippingOptions || []).find(item => item.code === option.code);
+                            const activeCode = asText(row?.deliveryDetail?.code);
+                            const selectedDetail = (option.deliveryDetails || []).find(detail => detail.code === activeCode);
+                            const needsSlot = needsSlots(selectedDetail);
+                            const slotValue = asText(row?.deliveryDetail?.deliverySlot);
+                            const slotDone = !needsSlot || Boolean(slotValue);
+                            return (
+                                <div key={option.code} className="space-y-3 border rounded-xl p-3">
+                                    <p className="text-[11px] font-semibold">Shipped by {shipperLabel(option, shops)}</p>
+                                    {selectedDetail && slotDone ? (
+                                        <div className="border rounded-lg p-3 text-[11px] space-y-1">
+                                            <p className="font-semibold">{asText(selectedDetail.name) || asText(selectedDetail.code)}</p>
+                                            <p>{slotValue
+                                                ? `${prettyDate(asText(row?.deliveryDetail?.deliveryDate))} (${slotValue})`
+                                                : `Deliver by ${prettyDate(asText(row?.deliveryDetail?.deliveryDate) || selectedDetail.earliestDeliveryDate || '')}`}</p>
+                                            <button type="button" className="text-primary font-semibold" onClick={() => onChange({ ...value, confirmed: false, shippingOptions: (value.shippingOptions || []).map(item => item.code === option.code ? { ...item, deliveryDetail: { ...item.deliveryDetail, deliverySlot: '' } } : item) })}>Change delivery option</button>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="grid sm:grid-cols-2 gap-2">
+                                                {(option.deliveryDetails || []).map(detail => {
+                                                    const active = detail.code === activeCode;
+                                                    const price = money(detail.price || detail.deliveryCost);
+                                                    const free = !detail.price?.value && !detail.deliveryCost?.value;
+                                                    return (
+                                                        <label
+                                                            key={`${option.code}:${detail.code}`}
+                                                            className={`text-left border rounded-lg p-3 text-[11px] cursor-pointer ${active ? 'border-primary bg-primary/5' : ''}`}
+                                                        >
+                                                            <input
+                                                                type="radio"
+                                                                className="mr-2"
+                                                                checked={active}
+                                                                onChange={() => pickDetail(option, detail)}
+                                                            />
+                                                            <span className="font-semibold">{asText(detail.name) || asText(detail.code)}</span>
+                                                            <span className="block mt-1">{free ? 'Free delivery' : price}</span>
+                                                        </label>
+                                                    );
+                                                })}
+                                            </div>
+                                            {needsSlot && (
+                                                <button type="button" disabled={!activeCode} onClick={() => setSlotOptionCode(option.code || '')} className="px-3 py-2 bg-primary text-primary-foreground text-[11px] font-bold rounded-lg disabled:opacity-40">
+                                                    Select timeslot
+                                                </button>
+                                            )}
+                                        </>
+                                    )}
+                                    {shops.flatMap(shop => shop.orderEntries || []).map(entry => (
+                                        <LineItem key={entry.entryNumber} entry={entry} />
+                                    ))}
+                                </div>
+                            );
+                        })}
                     </div>
-                    {value.detailCode && (!needsSlot || value.deliverySlot) && (
+                    {ready && (
                         <div className="space-y-2">
                             <p className="text-xs font-semibold">Shipping Address</p>
                             {addresses.map(address => (
@@ -830,16 +935,13 @@ function DeliveryPanel({
                             )}
                         </div>
                     )}
-                    {groupEntries(group).map(entry => (
-                        <LineItem key={entry.entryNumber} entry={entry} />
-                    ))}
                 </>
             )}
-            {slotOpen && selected && (
+            {slotOptionCode && slotDetail && (
                 <TimeslotModal
-                    date={value.deliveryDate || selected.detail.latestDeliveryDate?.slice(0, 10) || today()}
+                    date={value.deliveryDate || slotDetail.latestDeliveryDate?.slice(0, 10) || today()}
                     slots={slots}
-                    onClose={() => setSlotOpen(false)}
+                    onClose={() => setSlotOptionCode('')}
                     onContinue={confirmSlot}
                 />
             )}
@@ -895,20 +997,47 @@ function TimeslotModal({
 }
 
 function LandsidePanel({
+    session,
     group,
     value,
     onChange
 }: {
+    session?: CommerceSession;
     group?: CartGroup;
     value: LandsidePick;
     onChange: (next: LandsidePick) => void;
 }) {
-    const point = group?.collectionPoint;
-    const title = asText(point?.name) || asText(value.name) || 'Landside collection';
-    const place = asText(point?.displayName) || asText(point?.name) || asText(value.name) || asText(value.code);
-    const slots = landsideSlots(point);
+    const [points, setPoints] = useState<CollectionDetail[]>([]);
+    const cartPoint = group?.collectionPoint;
+    const selected = points.find(point => point.code === value.code || point.name === value.code)
+        || points[0];
+    const point = selected || cartPoint;
+    const title = asText(selected?.name) || asText(cartPoint?.name) || asText(value.name) || 'Landside collection';
+    const place = asText(selected?.displayName) || asText(selected?.name) || asText(cartPoint?.displayName) || asText(cartPoint?.name) || asText(value.name) || asText(value.code);
+    const slots = landsideSlots(selected || cartPoint);
     const [dateOpen, setDateOpen] = useState(false);
-    const minDate = (point?.earliestCollectionDate || today()).slice(0, 10);
+    const minDate = (selected?.earliestCollectionDate || cartPoint?.earliestCollectionDate || today()).slice(0, 10);
+
+    useEffect(() => {
+        if (!session) {
+            return;
+        }
+        commerceDelivery(session)
+            .then(payload => {
+                const details = asCollectionDetails(payload);
+                setPoints(details);
+                const first = details[0];
+                if (first && !value.code) {
+                    onChange({
+                        ...value,
+                        code: first.code || first.name || '',
+                        name: first.displayName || first.name,
+                        address: first.formattedAddress || first.address
+                    });
+                }
+            })
+            .catch(() => setPoints([]));
+    }, [session?.token]);
 
     const saveSection = () => {
         if (!value.collectionDate || !value.contactNumber) {
@@ -962,10 +1091,32 @@ function LandsidePanel({
                     </div>
                     <div className="space-y-1">
                         <p className="text-xs font-semibold">Collection Point</p>
-                        <div className="border rounded-lg px-3 py-2 text-[11px] flex justify-between">
-                            <span>{place}</span>
-                            {point?.mapUrl ? <a href={point.mapUrl} target="_blank" rel="noreferrer" className="text-primary">View Map</a> : <span className="text-muted-foreground">View Map</span>}
-                        </div>
+                        {points.length > 1 ? points.map(item => (
+                            <label key={item.code || item.name} className={`flex gap-2 border rounded-lg px-3 py-2 text-[11px] ${value.code === item.code ? 'border-primary' : ''}`}>
+                                <input
+                                    type="radio"
+                                    checked={value.code === item.code}
+                                    onChange={() => onChange({
+                                        ...value,
+                                        confirmed: false,
+                                        code: item.code || item.name || '',
+                                        name: item.displayName || item.name,
+                                        address: item.formattedAddress || item.address
+                                    })}
+                                />
+                                <span>
+                                    {item.displayName || item.name || item.code}
+                                    {item.formattedAddress ? <><br />{item.formattedAddress}</> : null}
+                                </span>
+                            </label>
+                        )) : (
+                            <div className="border rounded-lg px-3 py-2 text-[11px] flex justify-between">
+                                <span>{place}</span>
+                                {point && 'mapUrl' in point && point.mapUrl
+                                    ? <a href={point.mapUrl} target="_blank" rel="noreferrer" className="text-primary">View Map</a>
+                                    : <span className="text-muted-foreground">View Map</span>}
+                            </div>
+                        )}
                     </div>
                     <div className="grid grid-cols-[90px_1fr] gap-2">
                         <label className="text-[10px] font-bold uppercase text-muted-foreground col-span-2">Phone Number</label>
@@ -991,7 +1142,7 @@ function LandsidePanel({
                             collectionDate: date,
                             collectionSlot: slotCode,
                             collectionLabel: slotLabel,
-                            code: value.code || point?.code || point?.name || title,
+                            code: value.code || selected?.code || cartPoint?.code || cartPoint?.name || title,
                             name: place
                         });
                         setDateOpen(false);

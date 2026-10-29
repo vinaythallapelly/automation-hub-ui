@@ -1,23 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
 import { CommerceFrame, ShopperModeToggle } from './CommerceFrame';
+import { PlpFacetFilters } from './PlpFacetFilters';
 import {
     COMMERCE_PRODUCT_KEY,
-    FacetValue,
     OccFields,
     ProductHit,
     SearchFacet,
     ShopperMode,
-    appendFacet,
     asFacets,
     asProducts,
     commerceSearch,
     defaultSearchQuery,
-    facetQueryValue,
-    isCategoryFacetSelected,
     loadOccFields,
     loadShopperMode,
     parseCommerceError,
@@ -25,126 +21,10 @@ import {
     productRanking,
     productSequence,
     searchPage,
-    termSearchQuery,
-    toggleCategoryFacet
+    termSearchQuery
 } from '../../api/commerceApi';
 import { HUB_FIELDS_CHANGED_EVENT, HUB_LANG_CHANGED_EVENT } from '../../lib/hubEnv';
 import { RankingPill, TopSequenceBadge } from './ProductRankMarks';
-
-function categoryTreeSelected(value: FacetValue, query: string): boolean {
-    if (isCategoryFacetSelected(query, value.code)) {
-        return true;
-    }
-    return (value.facetValueData || []).some(child => categoryTreeSelected(child, query));
-}
-
-function FacetNode({
-    facetCode,
-    value,
-    query,
-    onPick,
-    depth
-}: {
-    facetCode: string;
-    value: FacetValue;
-    query: string;
-    onPick: (solrQuery: string) => void;
-    depth: number;
-}) {
-    const children = value.facetValueData || [];
-    const isCategory = facetCode === 'cagCategory';
-    const selected = isCategory
-        ? isCategoryFacetSelected(query, value.code)
-        : Boolean(value.selected) || query.includes(`:${facetCode}:${value.code}`);
-    const nextQuery = isCategory
-        ? toggleCategoryFacet(query, value.code)
-        : (facetQueryValue(value) || appendFacet(query, facetCode, value.code));
-    const canCollapse = children.length > 0 && (isCategory ? depth <= 1 : true);
-    const [open, setOpen] = useState(() => (isCategory ? categoryTreeSelected(value, query) : depth === 0));
-
-    useEffect(() => {
-        if (isCategory && categoryTreeSelected(value, query)) {
-            setOpen(true);
-        }
-    }, [isCategory, query, value]);
-
-    return (
-        <li>
-            <div className="flex items-start gap-1 py-0.5">
-                {canCollapse ? (
-                    <button
-                        type="button"
-                        onClick={() => setOpen(current => !current)}
-                        className="mt-0.5 p-0.5 text-muted-foreground hover:text-foreground"
-                        aria-label={open ? 'Collapse' : 'Expand'}
-                    >
-                        {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                    </button>
-                ) : (
-                    <span className="w-4 shrink-0" />
-                )}
-                <label className="flex items-start gap-1.5 min-w-0 cursor-pointer text-[11px] leading-4">
-                    <input
-                        type="checkbox"
-                        className="mt-0.5 h-3 w-3 shrink-0"
-                        checked={selected}
-                        onChange={() => onPick(nextQuery)}
-                    />
-                    <span className="min-w-0">
-                        <span className={selected ? 'font-semibold text-foreground' : 'text-foreground'}>
-                            {value.name || value.code}
-                        </span>
-                        <span className="text-muted-foreground"> ({value.count ?? 0})</span>
-                    </span>
-                </label>
-            </div>
-            {children.length > 0 && (canCollapse ? open : true) && (
-                <ul className="ml-3 pl-2 border-l space-y-0.5">
-                    {children.map(child => (
-                        <FacetNode
-                            key={`${facetCode}:${child.code}`}
-                            facetCode={facetCode}
-                            value={child}
-                            query={query}
-                            onPick={onPick}
-                            depth={depth + 1}
-                        />
-                    ))}
-                </ul>
-            )}
-        </li>
-    );
-}
-
-function FacetTree({
-    facetCode,
-    values,
-    query,
-    onPick
-}: {
-    facetCode: string;
-    values: SearchFacet['values'];
-    query: string;
-    onPick: (solrQuery: string) => void;
-}) {
-    if (!values?.length) {
-        return null;
-    }
-    return (
-        <ul className="space-y-0.5">
-            {values.map(value => (
-                <FacetNode
-                    key={`${facetCode}:${value.code}`}
-                    facetCode={facetCode}
-                    value={value}
-                    query={query}
-                    onPick={onPick}
-                    depth={0}
-                />
-            ))}
-        </ul>
-    );
-}
 
 function ProductCard({ product, onOpen }: { product: ProductHit; onOpen: (code: string) => void }) {
     const image = productImage(product);
@@ -286,7 +166,7 @@ export const CommerceSearch: React.FC = () => {
     };
 
     return (
-        <CommerceFrame hook={hook} title="Search" subtitle="OCC products/search. Same query as Postman curl. Login first, or continue as guest from Login." requireLogin={false}>
+        <CommerceFrame hook={hook} title="Search" subtitle="OCC products/search. Filters and collection methods come from the search facet response." requireLogin={false}>
             <div className="space-y-4">
                 <ShopperModeToggle value={mode} onChange={switchMode} />
 
@@ -313,7 +193,7 @@ export const CommerceSearch: React.FC = () => {
                             onChange={e => setRawQuery(e.target.value)}
                             onKeyDown={e => { if (e.key === 'Enter' && rawQuery.trim()) void run(rawQuery.trim()); }}
                             className="flex-1 p-2 text-xs border rounded-lg font-mono"
-                            placeholder="::cagCollectionPoint:HOMEDELIVERYTRAVELLER:cagCollectionPoint:ARRIVAL:cagCollectionPoint:DEPARTURE"
+                            placeholder="::cagCollectionPoint:HOMEDELIVERYNONTRAVELLER/ODD:cagCollectionPoint:HOMEDELIVERYNONTRAVELLER/REGULAR:cagCollectionPoint:LANDSIDE"
                         />
                         <button
                             disabled={busy || !rawQuery.trim()}
@@ -328,23 +208,13 @@ export const CommerceSearch: React.FC = () => {
                 </div>
 
                 <div className="flex gap-4 items-start">
-                    <aside className="w-64 shrink-0 max-h-[70vh] overflow-auto border rounded-xl bg-card p-3 space-y-3">
-                        <h3 className="text-[10px] font-bold uppercase text-muted-foreground">Filters</h3>
-                        {facets.length === 0 && <p className="text-[11px] text-muted-foreground">Filters load with search results.</p>}
-                        {facets.map(facet => (
-                            <details key={facet.code} open={['cagCategory', 'cagCollectionPoint', 'cagPromotionExclusive'].includes(facet.code)}>
-                                <summary className="text-xs font-semibold cursor-pointer">{facet.name || facet.code}</summary>
-                                <div className="mt-1 max-h-56 overflow-auto">
-                                    <FacetTree
-                                        facetCode={facet.code}
-                                        values={(facet.values || []).slice(0, facet.code === 'cagBrandCategory' ? 40 : 80)}
-                                        query={sentQuery}
-                                        onPick={solrQuery => void run(solrQuery)}
-                                    />
-                                </div>
-                            </details>
-                        ))}
-                    </aside>
+                    <div className="w-72 shrink-0 max-h-[78vh] overflow-auto pr-1">
+                        <PlpFacetFilters
+                            query={sentQuery}
+                            facets={facets}
+                            onPick={solrQuery => void run(solrQuery)}
+                        />
+                    </div>
                     <div className="flex-1 min-w-0 space-y-3">
                         <div className="flex items-center justify-between text-xs text-muted-foreground">
                             <span>{busy ? 'Loading…' : `${total} products`}</span>

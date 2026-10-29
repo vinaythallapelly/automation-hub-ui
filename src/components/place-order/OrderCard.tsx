@@ -1,8 +1,8 @@
 import React from 'react';
 import { ChevronDown, ChevronRight, Copy, Trash2 } from 'lucide-react';
-import { CommerceSession } from '../../api/commerceApi';
-import ConsignmentCard from './ConsignmentCard';
-import { PLACE_PAYMENTS, PlaceCustomer, PlaceOrderDraft, emptyConsignment, nextCheckoutType } from './model';
+import { CommerceSession, isCiamLoggedIn } from '../../api/commerceApi';
+import ProductPicker from './ProductPicker';
+import { PLACE_PAYMENTS, PlaceCustomer, PlaceOrderDraft, orderLines, withOrderLines } from './model';
 
 const OrderCard: React.FC<{
     index: number;
@@ -15,7 +15,7 @@ const OrderCard: React.FC<{
     onClone: () => void;
 }> = ({ index, order, currentEmail, customers, session, onChange, onRemove, onClone }) => {
     const patch = (partial: Partial<PlaceOrderDraft>) => onChange({ ...order, ...partial });
-    const usedTypes = order.consignments.map(item => item.checkoutType);
+    const lines = orderLines(order);
 
     return (
         <section className="rounded-2xl border-2 border-sky-400/70 bg-card shadow-sm overflow-hidden">
@@ -27,7 +27,7 @@ const OrderCard: React.FC<{
                     <span className="text-[11px] font-medium text-muted-foreground">
                         {order.userSource === 'current' ? (currentEmail || 'hub login') : (order.email || 'no customer')}
                         {' · '}
-                        {order.consignments.length} consignment{order.consignments.length === 1 ? '' : 's'} · {order.consignments.reduce((sum, item) => sum + item.products.length, 0)} products · ×{order.copies}
+                        {lines.length} product{lines.length === 1 ? '' : 's'} · ×{order.copies}
                     </span>
                 </button>
                 <div className="flex gap-2">
@@ -45,26 +45,28 @@ const OrderCard: React.FC<{
                         <label className="space-y-1">
                             <span className="text-[10px] font-bold uppercase text-muted-foreground">Customer</span>
                             <select
-                                value={order.userSource === 'current' ? 'current' : (customers.find(item => item.email === order.email)?.id || 'manual')}
+                                value={order.userSource === 'current' ? 'current' : (customers.some(item => item.email === order.email) ? order.email : 'manual')}
                                 onChange={e => {
                                     const value = e.target.value;
                                     if (value === 'current') {
                                         patch({ userSource: 'current', email: '', password: '', accessToken: '' });
                                         return;
                                     }
-                                    const picked = customers.find(item => item.id === value);
+                                    const picked = customers.find(item => item.email === value);
                                     if (picked) {
-                                        patch({ userSource: 'account', email: picked.email, password: picked.password, accessToken: picked.accessToken });
+                                        patch({ userSource: 'account', email: picked.email, password: '', accessToken: '' });
                                         return;
                                     }
-                                    patch({ userSource: 'account' });
+                                    patch({ userSource: 'account', email: '', password: '', accessToken: '' });
                                 }}
                                 className="w-full p-2 text-xs border rounded-lg"
                             >
-                                <option value="current">Current hub login{currentEmail ? ` (${currentEmail})` : ''}</option>
+                                {isCiamLoggedIn(session) && (
+                                    <option value="current">Current hub login{currentEmail ? ` (${currentEmail})` : ''}</option>
+                                )}
                                 {customers.map(customer => (
-                                    <option key={customer.id} value={customer.id}>
-                                        {customer.email || 'Untitled customer'}
+                                    <option key={customer.email} value={customer.email}>
+                                        {customer.email}
                                     </option>
                                 ))}
                                 <option value="manual">Other email / password…</option>
@@ -83,18 +85,10 @@ const OrderCard: React.FC<{
                         </label>
                         <p className="text-[11px] text-muted-foreground self-end">Same email stays serial. Different emails start together (one browser each, cap 10).</p>
                     </div>
-                    {order.userSource === 'account' && (
-                        <div className="space-y-2">
-                            <div className="grid sm:grid-cols-2 gap-2">
-                                <input value={order.email} onChange={e => patch({ email: e.target.value })} placeholder="CIAM email" className="p-2 text-xs border rounded-lg" />
-                                <input type="password" value={order.password} onChange={e => patch({ password: e.target.value })} placeholder="CIAM password (or use token)" className="p-2 text-xs border rounded-lg" />
-                            </div>
-                            <input
-                                value={order.accessToken}
-                                onChange={e => patch({ accessToken: e.target.value })}
-                                placeholder="OCC user token (optional — skips Playwright CIAM)"
-                                className="w-full p-2 text-[11px] font-mono border rounded-lg"
-                            />
+                    {order.userSource === 'account' && !customers.find(item => item.email === order.email) && (
+                        <div className="grid sm:grid-cols-2 gap-2">
+                            <input value={order.email} onChange={e => patch({ email: e.target.value })} placeholder="CIAM email" className="p-2 text-xs border rounded-lg" />
+                            <input type="password" value={order.password} onChange={e => patch({ password: e.target.value })} placeholder="CIAM password" className="p-2 text-xs border rounded-lg" />
                         </div>
                     )}
 
@@ -134,31 +128,11 @@ const OrderCard: React.FC<{
                         <RewardField label="Skytrax / EVS" mode={order.evsMode} amount={order.evsAmount} onMode={evsMode => patch({ evsMode })} onAmount={evsAmount => patch({ evsAmount })} />
                     </div>
 
-                    <div className="space-y-3">
-                        <div className="flex justify-between items-center">
-                            <p className="text-[10px] font-bold uppercase text-muted-foreground">Consignments · {order.consignments.length} added</p>
-                            <button
-                                type="button"
-                                disabled={order.consignments.length >= 5}
-                                onClick={() => patch({ consignments: [...order.consignments, emptyConsignment(nextCheckoutType(usedTypes))] })}
-                                className="text-[11px] font-bold text-sky-700 disabled:opacity-40"
-                            >
-                                + Add consignment
-                            </button>
-                        </div>
-                        {order.consignments.map((consignment, consignmentIndex) => (
-                            <ConsignmentCard
-                                key={consignment.id}
-                                index={consignmentIndex + 1}
-                                consignment={consignment}
-                                session={session}
-                                canRemove={order.consignments.length > 1}
-                                usedTypes={usedTypes}
-                                onChange={next => patch({ consignments: order.consignments.map(item => item.id === consignment.id ? next : item) })}
-                                onRemove={() => patch({ consignments: order.consignments.filter(item => item.id !== consignment.id) })}
-                            />
-                        ))}
-                    </div>
+                    <ProductPicker
+                        session={session}
+                        lines={lines}
+                        onChange={next => onChange(withOrderLines(order, next))}
+                    />
                 </div>
             )}
         </section>
@@ -188,12 +162,25 @@ function RewardField({
                     <option value="amount">Amount S$</option>
                 </select>
                 {mode === 'amount' && (
-                    <input type="number" min={5} step={1} value={amount} onChange={e => onAmount(Math.max(5, Math.floor(Number(e.target.value) || 5)))} className="w-20 p-2 text-xs border rounded-lg" />
+                    <input
+                        type="number"
+                        min={5}
+                        step={label.toLowerCase().includes('sky') ? 5 : 1}
+                        value={amount}
+                        onChange={e => {
+                            const sky = label.toLowerCase().includes('sky');
+                            const raw = Number(e.target.value) || 5;
+                            onAmount(sky ? Math.max(5, Math.floor(raw / 5) * 5) : Math.max(5, Math.floor(raw)));
+                        }}
+                        className="w-20 p-2 text-xs border rounded-lg"
+                    />
                 )}
             </div>
-            {label.toLowerCase().includes('cr') && (
-                <p className="text-[10px] text-muted-foreground">OCC only accepts integer S$ ≥ 5.</p>
-            )}
+            <p className="text-[10px] text-muted-foreground">
+                {label.toLowerCase().includes('sky')
+                    ? 'SkyTrax applies in S$5 steps (5, 10, 15…). Max is this-order redemption, not the wallet.'
+                    : 'CR: multiples of 200 points from 1000 (S$5+). OCC amount is integer S$.'}
+            </p>
         </label>
     );
 }

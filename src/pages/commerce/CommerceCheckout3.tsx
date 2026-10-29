@@ -5,13 +5,19 @@ import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
 import { CommerceFrame } from './CommerceFrame';
 import {
+    LAST_ORDER_KEY,
     asCart,
     checkoutBlockedMessage,
     checkoutCollectionGaps,
     commerceGetCart,
+    commercePlaceOrder,
     commercePreparePayment,
     commerceRedeemSkyTraxVoucher,
     commerceValidateCart,
+    isZeroPayable,
+    occFailed,
+    occOrderCode,
+    occStatus,
     parseCommerceError,
     priceValue
 } from '../../api/commerceApi';
@@ -138,11 +144,11 @@ export const CommerceCheckout3: React.FC = () => {
     const [paymentType, setPaymentType] = useState('creditcard');
     const [validateFirst, setValidateFirst] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [payPhase, setPayPhase] = useState<'idle' | 'redeeming' | 'preparing'>('idle');
+    const [payPhase, setPayPhase] = useState<'idle' | 'redeeming' | 'preparing' | 'placing'>('idle');
     const [sdkReady, setSdkReady] = useState(false);
     const [cart, setCart] = useState<Record<string, unknown> | null>(null);
     const [qr, setQr] = useState('');
-    const [log, setLog] = useState('Select payment, optionally validate cart, then preparePaymentRequest. Credit card uses My2c2p test cards (PAN never sent to OCC).');
+    const [log, setLog] = useState('If amount payable is S$0.00 this page places the order with OCC placeOrder (no 2C2P). Otherwise select a method and preparePaymentRequest.');
     const cardNumberRef = useRef<HTMLInputElement>(null);
     const cardMonthRef = useRef<HTMLInputElement>(null);
     const cardYearRef = useRef<HTMLInputElement>(null);
@@ -173,14 +179,19 @@ export const CommerceCheckout3: React.FC = () => {
             .catch(() => undefined);
     }, [session?.token, session?.cartId, langTick]);
 
+    const zeroPayable = isZeroPayable(cart);
+
     useEffect(() => {
+        if (zeroPayable) {
+            return;
+        }
         void loadMy2c2p()
             .then(() => setSdkReady(true))
             .catch(error => {
                 setSdkReady(false);
                 setLog(prev => `${prev}\n${error instanceof Error ? error.message : 'My2c2p SDK failed to load'}`);
             });
-    }, []);
+    }, [zeroPayable]);
 
     const submitPrepare = async (payment: Record<string, unknown>) => {
         if (!session) {
@@ -306,6 +317,10 @@ export const CommerceCheckout3: React.FC = () => {
         if (!session) {
             return;
         }
+        if (zeroPayable) {
+            void submitZeroOrder();
+            return;
+        }
         if (paymentType === 'creditcard') {
             payCard();
             return;
@@ -319,19 +334,93 @@ export const CommerceCheckout3: React.FC = () => {
         });
     };
 
+    const submitZeroOrder = async () => {
+        if (!session) {
+            return;
+        }
+        const skyTrax = priceValue(cart?.appliedSkyTraxVoucherValue);
+        setPayPhase(skyTrax > 0.009 ? 'redeeming' : 'placing');
+        setBusy(true);
+        let step: 'redeem' | 'place' = 'place';
+        try {
+            if (skyTrax > 0.009) {
+                step = 'redeem';
+                setLog(prev => `${prev}\nredeemSkyTraxVoucher (applied ${skyTrax.toFixed(2)})`);
+                const redeemed = await commerceRedeemSkyTraxVoucher(session);
+                setCart(asCart(redeemed));
+                setLog(prev => `${prev}\nredeemSkyTraxVoucher ok`);
+            }
+            step = 'place';
+            setPayPhase('placing');
+            if (validateFirst) {
+                const validated = await commerceValidateCart(session);
+                const status = String(validated.status || '').trim();
+                setLog(prev => `${prev}\nvalidateCart status=${status || JSON.stringify(validated)}`);
+                if (!isValidateCartSuccess(status)) {
+                    toast.error('Validate cart failed', status || 'No SUCCESS from OCC');
+                    setLog(prev => `${prev}\nStopping — placeOrder not called.`);
+                    return;
+                }
+            }
+            setLog(prev => `${prev}\nplaceOrder OCC POST /users/{uid}/orders?cartId= (zero payable, no 2C2P)`);
+            const placed = await commercePlaceOrder(session);
+            setLog(prev => `${prev}\nplaceOrder ${JSON.stringify(placed)}`);
+            if (occFailed(placed)) {
+                toast.error('Place order failed', occStatus(placed) || JSON.stringify(placed));
+                return;
+            }
+            const code = occOrderCode(placed);
+            if (!code) {
+                toast.error('Place order failed', 'OCC returned no order code');
+                return;
+            }
+            try {
+                sessionStorage.setItem(LAST_ORDER_KEY, code);
+            } catch {
+                /* ignore */
+            }
+            toast.success('Order placed', code);
+            navigate(`/orders/confirmation/${code}`);
+        } catch (error) {
+            const message = parseCommerceError(error);
+            if (step === 'redeem') {
+                toast.error('Skytrax redeem failed', message);
+                setLog(prev => `${prev}\nredeemSkyTraxVoucher ERROR ${message}\nStopping — placeOrder not called.`);
+            } else {
+                toast.error('Place order failed', message);
+                setLog(prev => `${prev}\nERROR ${message}`);
+            }
+        } finally {
+            setBusy(false);
+            setPayPhase('idle');
+        }
+    };
+
     return (
-        <CommerceFrame hook={hook} title="Checkout 3" subtitle="If Skytrax is applied, redeemSkyTraxVoucher runs before preparePaymentRequest. respCode 1001 redirects to 2C2P.">
+        <CommerceFrame
+            hook={hook}
+            title="Checkout 3"
+            subtitle={zeroPayable
+                ? 'Amount payable is S$0.00. Place order via OCC placeOrder — 2C2P is not used.'
+                : 'If Skytrax is applied, redeemSkyTraxVoucher runs before preparePaymentRequest. respCode 1001 redirects to 2C2P.'}
+        >
             {busy ? (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 backdrop-blur-sm">
                     <div className="rounded-xl border bg-card px-6 py-5 shadow-xl text-center space-y-2 min-w-[260px]">
                         <RefreshCw className="w-6 h-6 animate-spin mx-auto text-primary" />
                         <p className="text-sm font-bold">
-                            {payPhase === 'redeeming' ? 'Redeeming Skytrax vouchers…' : 'Preparing payment…'}
+                            {payPhase === 'redeeming'
+                                ? 'Redeeming Skytrax vouchers…'
+                                : payPhase === 'placing'
+                                    ? 'Placing order…'
+                                    : 'Preparing payment…'}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
                             {payPhase === 'redeeming'
-                                ? 'Waiting for /redeemSkyTraxVoucher. Prepare payment starts only after this succeeds.'
-                                : 'Calling preparePaymentRequest…'}
+                                ? 'Waiting for /redeemSkyTraxVoucher. Place order starts only after this succeeds.'
+                                : payPhase === 'placing'
+                                    ? 'Calling OCC placeOrder (zero payable).'
+                                    : 'Calling preparePaymentRequest…'}
                         </p>
                     </div>
                 </div>
@@ -343,11 +432,16 @@ export const CommerceCheckout3: React.FC = () => {
                     )}
                 <div className="border rounded-xl bg-card p-5 space-y-4">
                     <div>
-                        <h3 className="text-sm font-bold">Review and Payment</h3>
+                        <h3 className="text-sm font-bold">{zeroPayable ? 'Review and place order' : 'Review and Payment'}</h3>
                         <p className="text-[11px] text-muted-foreground mt-1">
-                            Same methods as UAT. Credit card encrypts with My2c2p using cagdevsf test cards only.
+                            {zeroPayable
+                                ? 'CR / Skytrax covers this cart. 2C2P is skipped. Place order calls OCC OrdersController.placeOrder.'
+                                : 'Same methods as UAT. Credit card encrypts with My2c2p using cagdevsf test cards only.'}
                         </p>
                     </div>
+                    {!cart ? (
+                        <p className="text-xs text-muted-foreground">Loading cart…</p>
+                    ) : zeroPayable ? null : (
                     <div className="space-y-2">
                         {PAYMENT_METHODS.map(method => (
                             <label key={method.id} className="flex items-center gap-2 text-xs">
@@ -362,7 +456,8 @@ export const CommerceCheckout3: React.FC = () => {
                             </label>
                         ))}
                     </div>
-                    <div className={`space-y-3 border rounded-lg p-3 ${paymentType === 'creditcard' ? '' : 'hidden'}`}>
+                    )}
+                    <div className={`space-y-3 border rounded-lg p-3 ${!zeroPayable && paymentType === 'creditcard' ? '' : 'hidden'}`}>
                         <div className="flex flex-wrap gap-2 text-[11px]">
                             {TEST_CARDS.map(card => (
                                 <button
@@ -439,17 +534,17 @@ export const CommerceCheckout3: React.FC = () => {
                     </div>
                     <label className="flex items-center gap-2 text-xs">
                         <input type="checkbox" checked={validateFirst} disabled={busy} onChange={e => setValidateFirst(e.target.checked)} />
-                        Validate cart before prepare payment
+                        {zeroPayable ? 'Validate cart before place order' : 'Validate cart before prepare payment'}
                     </label>
                     <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || !cart}
                         onClick={() => pay()}
                         className="px-3 py-2 bg-primary text-primary-foreground text-xs font-semibold rounded-lg disabled:opacity-50"
                     >
                         {busy
-                            ? (payPhase === 'redeeming' ? 'Redeeming Skytrax…' : 'Preparing payment…')
-                            : 'Prepare payment / go to 2C2P'}
+                            ? (payPhase === 'redeeming' ? 'Redeeming Skytrax…' : payPhase === 'placing' ? 'Placing order…' : 'Preparing payment…')
+                            : (zeroPayable ? 'Place order' : 'Prepare payment / go to 2C2P')}
                     </button>
                     {qr ? <img src={qr} alt="Payment QR" className="max-w-[220px] border rounded-lg bg-white p-2" /> : null}
                     <pre className="text-[10px] whitespace-pre-wrap text-muted-foreground">{log}</pre>

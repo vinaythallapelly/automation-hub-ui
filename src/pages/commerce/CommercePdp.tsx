@@ -21,6 +21,7 @@ import {
     commerceAddEntry,
     commerceProduct,
     defaultCheckoutType,
+    preferredCheckoutType,
     loadOccFields,
     loadShopperMode,
     money,
@@ -101,10 +102,10 @@ export const CommercePdp: React.FC = () => {
     const variant = leaves.find(leaf => leaf.code === variantCode) || leaves[0];
     const modeOffers = offersForMode(variant?.offers || [], mode);
     const types = channelsForMode(modeOffers, mode);
-    const selectedType = types.includes(checkoutType) ? checkoutType : types[0];
+    const selectedType = types.includes(checkoutType) ? checkoutType : preferredCheckoutType(types, mode);
     const typedOffers = modeOffers.filter(offer => {
         const channels = (offer.channelPrices || []).map(channel => channel.channelCode);
-        return channels.length === 0 || channels.includes(selectedType);
+        return Boolean(selectedType) && channels.includes(selectedType);
     });
     const offer: CagOffer | undefined = typedOffers.find(item => item.code === offerCode) || typedOffers[0];
     const channel = channelPrice(offer, selectedType);
@@ -141,7 +142,7 @@ export const CommercePdp: React.FC = () => {
     const activeImage = gallery[Math.min(imageIndex, Math.max(gallery.length - 1, 0))] || '';
 
     const add = async () => {
-        if (!session || !offer) {
+        if (!session || !offer || !selectedType) {
             return;
         }
         if (!inStock) {
@@ -270,22 +271,26 @@ export const CommercePdp: React.FC = () => {
 
                                 <div className="space-y-2">
                                     <span className="text-[10px] font-bold uppercase text-muted-foreground">Collection point</span>
-                                    <div className="grid sm:grid-cols-3 gap-2">
-                                        {types.map(type => (
-                                            <button
-                                                key={type}
-                                                type="button"
-                                                onClick={() => setCheckoutType(type)}
-                                                className={`text-left px-3 py-2 rounded-lg border text-xs ${
-                                                    type === selectedType ? 'border-primary bg-primary/5 font-semibold' : 'bg-background'
-                                                }`}
-                                            >
-                                                {CHECKOUT_LABELS[type]}
-                                                <div className="text-[10px] font-mono text-muted-foreground mt-0.5">{type}</div>
-                                            </button>
-                                        ))}
-                                    </div>
-                                    {CHECKOUT_HINTS[selectedType] && (
+                                    {types.length === 0 ? (
+                                        <p className="text-[11px] text-muted-foreground">No eligible collection point on this product for {mode === 'traveller' ? 'traveller' : 'non-traveller'}.</p>
+                                    ) : (
+                                        <div className="grid sm:grid-cols-3 gap-2">
+                                            {types.map(type => (
+                                                <button
+                                                    key={type}
+                                                    type="button"
+                                                    onClick={() => setCheckoutType(type)}
+                                                    className={`text-left px-3 py-2 rounded-lg border text-xs ${
+                                                        type === selectedType ? 'border-primary bg-primary/5 font-semibold' : 'bg-background'
+                                                    }`}
+                                                >
+                                                    {CHECKOUT_LABELS[type]}
+                                                    <div className="text-[10px] font-mono text-muted-foreground mt-0.5">{type}</div>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+                                    {selectedType && CHECKOUT_HINTS[selectedType] && (
                                         <p className="text-[11px] text-muted-foreground">{CHECKOUT_HINTS[selectedType]}</p>
                                     )}
                                 </div>
@@ -349,7 +354,7 @@ export const CommercePdp: React.FC = () => {
                                     </div>
                                     <button
                                         type="button"
-                                        disabled={busy || !offer || !inStock}
+                                        disabled={busy || !offer || !selectedType || !inStock}
                                         onClick={() => void add()}
                                         className="px-5 py-2 bg-primary text-primary-foreground text-sm font-bold rounded-lg disabled:opacity-50"
                                     >

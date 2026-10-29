@@ -23,14 +23,14 @@ function req(
 const occJson = (obj: unknown) => JSON.stringify(obj, null, 2);
 
 export const SHARED_API_SEED_KEY = 'b44_apiCollections_seed';
-export const SHARED_API_SEED_VERSION = '2026-09-30-createmirakl-trusted';
+export const SHARED_API_SEED_VERSION = '2026-10-23-isc-wechat-token';
 export const SHARED_API_MOCK_IDS = new Set(['col-1', 'col-2']);
 
 export const sharedApiCollections: ApiCollection[] = [
     {
         id: 'shared-hub',
         name: 'Hub (shared Postman)',
-        description: 'Same APIs as automation-be/postman/BCRS-Automation-Hub.postman_collection.json. Hits this hub on 8083.',
+        description: 'Hub-ops on 8083. Shopper journey wrappers are in the Hub collection from catalog.json (folders 1–8).',
         base_url: '',
         environment_id: 'hub',
         kind: 'hub',
@@ -61,55 +61,44 @@ export const sharedApiCollections: ApiCollection[] = [
     {
         id: 'shared-occ',
         name: 'OCC / iShop',
-        description: 'Hybris OCC through the hub. {{env}} {{channel}} {{lang}} {{userId}} {{token}} {{cartId}} {{orderCode}} {{fields}} fill from the current commerce session. ISC vs WECHAT is the OCC client on {{token}}. EN/ZH is OCC lang.',
+        description: 'Shopper journey through the hub: guest token → search → PDP → cart → flight/delivery → validate → CR/SkyTrax → preparePayment / zero placeOrder / 2C2P callback. Session vars fill from Commerce login.',
         base_url: '',
         environment_id: 'occ',
         kind: 'occ',
         requests: [
-            req('Auth', 'App token', 'POST', '/api/commerce/token', occJson({ env: '{{env}}', channel: '{{channel}}', lang: '{{lang}}' }), {
-                description: 'OCC client_credentials token for the selected ISC or WECHAT client. Hybris identifies the channel from this token.'
+            req('1. Token', 'ISC token', 'POST', '/api/commerce/token', occJson({ env: '{{env}}', channel: 'isc', lang: 'en' }), {
+                description: 'Guest/app token for iShop (ISC). Send stores {{token}} for Search and later calls.'
             }),
-            req('Auth', 'Shopper profile (me)', 'POST', '/api/commerce/me', occJson({
+            req('1. Token', 'WeChat token', 'POST', '/api/commerce/token', occJson({ env: '{{env}}', channel: 'wechat', lang: 'zh' }), {
+                description: 'Guest/app token for WeChat Mini. Send replaces {{token}} for later requests.'
+            }),
+            req('2. Search', 'Search products', 'POST', '/api/commerce/search', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
                 lang: '{{lang}}',
-                userId: '{{userId}}'
-            }), { description: 'Requires CIAM session from Place Order / Commerce.' }),
-            req('Auth', 'OCC profile', 'POST', '/api/commerce/profile', occJson({
-                env: '{{env}}',
-                token: '{{token}}',
-                channel: '{{channel}}',
-                lang: '{{lang}}',
-                userId: '{{userId}}',
-                fields: '{{fields}}'
-            })),
-            req('Catalog', 'Search products', 'POST', '/api/commerce/search', occJson({
-                env: '{{env}}',
-                token: '{{token}}',
-                channel: '{{channel}}',
-                lang: '{{lang}}',
-                query: 'bcrs',
+                query: '{{search_query}}',
                 currentPage: 0,
                 pageSize: 20,
                 fields: '{{fields}}'
             })),
-            req('Catalog', 'Product by code', 'POST', '/api/commerce/products', occJson({
+            req('3. PDP', 'Product by code', 'POST', '/api/commerce/products', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
                 lang: '{{lang}}',
+                userId: '{{userId}}',
                 productCode: '{{productCode}}',
                 fields: '{{fields}}'
-            }), { description: 'Set productCode to an MP / variant code.' }),
-            req('Cart', 'Create cart', 'POST', '/api/commerce/carts', occJson({
+            }), { description: 'PDP. Set productCode to an MP / variant code.' }),
+            req('4. Cart', 'Create cart', 'POST', '/api/commerce/carts', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
                 lang: '{{lang}}',
                 userId: '{{userId}}'
             })),
-            req('Cart', 'Get cart', 'POST', '/api/commerce/carts/get', occJson({
+            req('4. Cart', 'Get cart', 'POST', '/api/commerce/carts/get', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -118,7 +107,7 @@ export const sharedApiCollections: ApiCollection[] = [
                 cartId: '{{cartId}}',
                 fields: '{{fields}}'
             })),
-            req('Cart', 'Add entry', 'POST', '/api/commerce/carts/entries', occJson({
+            req('4. Cart', 'Add offer', 'POST', '/api/commerce/carts/entries', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -126,9 +115,10 @@ export const sharedApiCollections: ApiCollection[] = [
                 userId: '{{userId}}',
                 cartId: '{{cartId}}',
                 productCode: '{{productCode}}',
-                quantity: 1
+                quantity: 1,
+                checkoutType: '{{checkoutType}}'
             })),
-            req('Cart', 'Apply voucher', 'POST', '/api/commerce/carts/vouchers', occJson({
+            req('4. Cart', 'Apply voucher', 'POST', '/api/commerce/carts/vouchers', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -137,7 +127,43 @@ export const sharedApiCollections: ApiCollection[] = [
                 cartId: '{{cartId}}',
                 voucherId: '{{voucherId}}'
             })),
-            req('Rewards', 'CR details', 'POST', '/api/commerce/carts/rewards', occJson({
+            req('5. Flight & delivery', 'Find flight', 'POST', '/api/commerce/flights/search', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                flightType: 'ARRIVAL',
+                flightNumber: '{{_flightNumber}}',
+                formattedDate: '{{_flightDate}}'
+            })),
+            req('5. Flight & delivery', 'Save flight', 'POST', '/api/commerce/flights/save', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                cartId: '{{cartId}}',
+                flightType: 'ARRIVAL',
+                flightNumber: '{{_flightNumber}}',
+                scheduledTime: '{{_scheduledDate}}'
+            })),
+            req('5. Flight & delivery', 'Delivery options', 'POST', '/api/commerce/carts/delivery', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                cartId: '{{cartId}}'
+            })),
+            req('6. Validate', 'Validate cart', 'POST', '/api/commerce/carts/validate', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                cartId: '{{cartId}}'
+            })),
+            req('7. CR & SkyTrax', 'CR details', 'POST', '/api/commerce/carts/rewards', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -145,7 +171,7 @@ export const sharedApiCollections: ApiCollection[] = [
                 userId: '{{userId}}',
                 cartId: '{{cartId}}'
             }), { description: 'Changi Reward balance + cart earn (crPoints).' }),
-            req('Rewards', 'Apply CR points', 'POST', '/api/commerce/carts/rewards/cr', occJson({
+            req('7. CR & SkyTrax', 'Apply CR points', 'POST', '/api/commerce/carts/rewards/cr', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -154,7 +180,7 @@ export const sharedApiCollections: ApiCollection[] = [
                 cartId: '{{cartId}}',
                 redemptionValue: 1
             })),
-            req('Rewards', 'Reset CR points', 'POST', '/api/commerce/carts/rewards/cr/reset', occJson({
+            req('7. CR & SkyTrax', 'Reset CR points', 'POST', '/api/commerce/carts/rewards/cr/reset', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -162,7 +188,7 @@ export const sharedApiCollections: ApiCollection[] = [
                 userId: '{{userId}}',
                 cartId: '{{cartId}}'
             })),
-            req('Rewards', 'Apply EVS / SkyTrax', 'POST', '/api/commerce/carts/rewards/evs', occJson({
+            req('7. CR & SkyTrax', 'Apply SkyTrax', 'POST', '/api/commerce/carts/rewards/evs', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -170,7 +196,41 @@ export const sharedApiCollections: ApiCollection[] = [
                 userId: '{{userId}}',
                 cartId: '{{cartId}}'
             })),
-            req('Rewards', 'Redeem SkyTrax voucher', 'POST', '/api/commerce/carts/rewards/evs/redeem', occJson({
+            req('7. CR & SkyTrax', 'Redeem SkyTrax voucher', 'POST', '/api/commerce/carts/rewards/evs/redeem', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                cartId: '{{cartId}}'
+            }), { description: 'Call before preparePayment / zero placeOrder if SkyTrax is applied.' }),
+            req('8. Payment', 'Prepare payment (2C2P)', 'POST', '/api/commerce/payment/prepare', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                cartId: '{{cartId}}',
+                paymentType: 'CREDIT_CARD'
+            }), { description: 'Builds 2C2P payload from OCC cart. Do not send PAN.' }),
+            req('8. Payment', 'Place order (zero payable)', 'POST', '/api/commerce/orders/place', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                cartId: '{{cartId}}'
+            }), { description: 'OCC OrdersController.placeOrder when amount payable is 0. Not 2C2P backEndPlaceOrder.' }),
+            req('8. Payment', '2C2P callback (frontEndValidate)', 'POST', '/api/commerce/orders/validate', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                cartId: '{{cartId}}',
+                paymentResponse: '{{_paymentResponse}}'
+            }), { description: 'Paste the 2C2P payment response. Not a fake bank.' }),
+            req('8. Payment', '2C2P message relay', 'POST', '/api/commerce/payment/relay', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -178,7 +238,7 @@ export const sharedApiCollections: ApiCollection[] = [
                 userId: '{{userId}}',
                 cartId: '{{cartId}}'
             })),
-            req('Orders', 'List orders', 'POST', '/api/commerce/orders', occJson({
+            req('9. Orders', 'List orders', 'POST', '/api/commerce/orders', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -186,7 +246,7 @@ export const sharedApiCollections: ApiCollection[] = [
                 userId: '{{userId}}',
                 fields: '{{fields}}'
             })),
-            req('Orders', 'Order detail', 'POST', '/api/commerce/orders/detail', occJson({
+            req('9. Orders', 'Order detail', 'POST', '/api/commerce/orders/detail', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',
@@ -195,7 +255,7 @@ export const sharedApiCollections: ApiCollection[] = [
                 orderCode: '{{orderCode}}',
                 fields: '{{fields}}'
             })),
-            req('Orders', 'Cancel order (OCC)', 'POST', '/api/commerce/orders/cancel', occJson({
+            req('9. Orders', 'Cancel order (OCC)', 'POST', '/api/commerce/orders/cancel', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
                 channel: '{{channel}}',

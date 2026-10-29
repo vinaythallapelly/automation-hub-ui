@@ -58,6 +58,13 @@ export type AppliedVoucher = {
     value?: number;
 };
 
+export type SkyTraxVoucherLine = {
+    name: string;
+    expiryDate?: string;
+    amount: number;
+    count: number;
+};
+
 export type RewardDetails = {
     crPoints?: {
         maximumRedemptionAmount?: number;
@@ -69,8 +76,145 @@ export type RewardDetails = {
         totalVoucherValue?: number;
         maximumRedemptionAmount?: number;
         totalVoucherCount?: number;
+        vouchers?: unknown;
+        voucherList?: unknown;
+        skyTraxVouchers?: unknown;
+        evsVouchers?: unknown;
+        eVouchers?: unknown;
+        voucherDetails?: unknown;
+        voucherEntries?: unknown;
+        entries?: unknown;
     };
 };
+
+const SKYTRAX_VOUCHER_LIST_KEYS = [
+    'vouchers',
+    'voucherList',
+    'skyTraxVouchers',
+    'evsVouchers',
+    'eVouchers',
+    'voucherDetails',
+    'voucherEntries',
+    'entries'
+] as const;
+
+function rewardRecord(value: unknown): Record<string, unknown> | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return undefined;
+    }
+    return value as Record<string, unknown>;
+}
+
+function rewardString(row: Record<string, unknown>, keys: string[]): string {
+    for (const key of keys) {
+        const raw = row[key];
+        if (typeof raw === 'string' && raw.trim()) {
+            return raw.trim();
+        }
+    }
+    return '';
+}
+
+function rewardNumber(row: Record<string, unknown>, keys: string[]): number {
+    for (const key of keys) {
+        const raw = row[key];
+        if (typeof raw === 'number' && Number.isFinite(raw)) {
+            return raw;
+        }
+        if (typeof raw === 'string' && raw.trim()) {
+            const n = Number(raw.replace(/[^0-9.-]/g, ''));
+            if (Number.isFinite(n)) {
+                return n;
+            }
+        }
+        const nested = rewardRecord(raw);
+        if (nested && typeof nested.value === 'number' && Number.isFinite(nested.value)) {
+            return nested.value;
+        }
+    }
+    return 0;
+}
+
+function firstRewardArray(source: Record<string, unknown> | undefined): unknown[] {
+    if (!source) {
+        return [];
+    }
+    for (const key of SKYTRAX_VOUCHER_LIST_KEYS) {
+        const value = source[key];
+        if (Array.isArray(value) && value.length) {
+            return value;
+        }
+        const nested = rewardRecord(value);
+        if (!nested) {
+            continue;
+        }
+        for (const inner of SKYTRAX_VOUCHER_LIST_KEYS) {
+            const innerList = nested[inner];
+            if (Array.isArray(innerList) && innerList.length) {
+                return innerList;
+            }
+        }
+    }
+    return [];
+}
+
+/** Wallet vs this-order cap: OCC maximumRedemptionAmount, else min(wallet, payable). */
+export function rewardCap(occMax: unknown, wallet: number, payable: number): number {
+    const occ = typeof occMax === 'number' ? occMax : Number(occMax || 0);
+    if (occ > 0) {
+        return occ;
+    }
+    if (wallet <= 0) {
+        return 0;
+    }
+    return Math.min(wallet, payable > 0 ? payable : wallet);
+}
+
+export function sgdPlain(amount: number, cents = false): string {
+    if (!Number.isFinite(amount)) {
+        return 'S$0';
+    }
+    if (cents || !Number.isInteger(amount)) {
+        return `S$${amount.toFixed(2)}`;
+    }
+    return `S$${amount}`;
+}
+
+export function formatVoucherExpiry(raw?: string): string {
+    if (!raw) {
+        return '';
+    }
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) {
+        return raw.toLowerCase().startsWith('expir') ? raw : `Expires ${raw}`;
+    }
+    return `Expires ${parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+}
+
+export function snapRewardAmount(value: number, step: number, min: number, max: number): number {
+    if (!Number.isFinite(value) || value <= 0 || step <= 0) {
+        return 0;
+    }
+    const snapped = Math.round(value / step) * step;
+    if (snapped < min) {
+        return 0;
+    }
+    return Number(Math.min(max, Math.max(0, snapped)).toFixed(2));
+}
+
+export function skyTraxVoucherLines(rewards: RewardDetails | Record<string, unknown> | null | undefined): SkyTraxVoucherLine[] {
+    const root = rewardRecord(rewards);
+    const sky = rewardRecord(root?.skyTrax) || root;
+    return firstRewardArray(sky).map(item => {
+        const row = rewardRecord(item) || {};
+        return {
+            name: rewardString(row, ['name', 'voucherName', 'description', 'title', 'productName', 'voucherType']),
+            expiryDate: rewardString(row, ['expiryDate', 'expiry', 'expirationDate', 'validTo', 'expireDate', 'endDate']),
+            amount: rewardNumber(row, ['amount', 'totalValue', 'voucherValue', 'value', 'redeemableValue', 'balance']),
+            count: Math.round(rewardNumber(row, ['count', 'voucherCount', 'quantity', 'numberOfVouchers', 'qty']))
+        };
+    }).filter(line => line.name || line.amount || line.count);
+}
 
 export type CurrencyRow = {
     key?: string;
@@ -162,14 +306,16 @@ export type ProductHit = {
 
 export type ShopperMode = 'traveller' | 'nonTraveller';
 
-export const TRAVELLER_POINTS = ['HOMEDELIVERYTRAVELLER', 'ARRIVAL', 'DEPARTURE'] as const;
+/** Traveller PDP default: Departure, then Arrival, then Regular Delivery. */
+export const TRAVELLER_POINTS = ['DEPARTURE', 'ARRIVAL', 'HOMEDELIVERYTRAVELLER'] as const;
+/** Non-traveller PDP default: Regular Delivery, then Landside. */
 export const NON_TRAVELLER_POINTS = ['HOMEDELIVERYNONTRAVELLER', 'LANDSIDE'] as const;
 
 export const CHECKOUT_LABELS: Record<CheckoutType, string> = {
     ARRIVAL: 'On Arrival',
     DEPARTURE: 'At Departure',
-    HOMEDELIVERYTRAVELLER: 'Delivery in SG',
-    HOMEDELIVERYNONTRAVELLER: 'Delivery in SG',
+    HOMEDELIVERYTRAVELLER: 'Delivery in SG (traveller)',
+    HOMEDELIVERYNONTRAVELLER: 'Delivery in SG (non-traveller)',
     LANDSIDE: 'Landside'
 };
 
@@ -470,6 +616,10 @@ export const commerceCreateMiraklOrderForEnv = (env: string, payload: Record<str
 
 export const LAST_ORDER_KEY = 'cagLastOrderCode';
 
+/** OCC OrdersController.placeOrder — zero payable carts only. Not 2C2P backEndPlaceOrder. */
+export const commercePlaceOrder = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/orders/place', sessionBody(session));
+
 export const commercePreparePayment = (session: CommerceSession, payment: Record<string, unknown>) =>
     post<Record<string, unknown>>('/api/commerce/payment/prepare', sessionBody(session, payment));
 
@@ -629,6 +779,21 @@ export function priceValue(node: unknown): number {
     }
     const value = (node as { value?: number }).value;
     return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/** Amount payable from OCC cart. Prefer totalPriceWithTax even when it is 0 (CR/EVS covered). */
+export function amountPayable(cart: Record<string, unknown> | null | undefined): number {
+    if (!cart) {
+        return 0;
+    }
+    if (cart.totalPriceWithTax != null) {
+        return priceValue(cart.totalPriceWithTax);
+    }
+    return priceValue(cart.totalPrice);
+}
+
+export function isZeroPayable(cart: Record<string, unknown> | null | undefined): boolean {
+    return Boolean(cart) && amountPayable(cart) <= 0.009;
 }
 
 export function moneyNeg(node: unknown): string {
@@ -805,6 +970,12 @@ export function defaultCheckoutType(mode: ShopperMode): CheckoutType {
     return checkoutTypesForMode(mode)[0];
 }
 
+/** First eligible collection point in mode priority. Does not fall back to an ineligible type. */
+export function preferredCheckoutType(eligible: readonly string[], mode: ShopperMode): CheckoutType | undefined {
+    const order = checkoutTypesForMode(mode);
+    return order.find(type => eligible.includes(type)) || (eligible[0] as CheckoutType | undefined);
+}
+
 export function asProduct(payload: unknown): ProductHit | null {
     const root = asRecord(payload);
     if (!root) {
@@ -885,8 +1056,7 @@ export function offersForMode(offers: CagOffer[], mode: ShopperMode): CagOffer[]
 export function channelsForMode(offers: CagOffer[], mode: ShopperMode): CheckoutType[] {
     const allowed = checkoutTypesForMode(mode);
     const present = new Set(offers.flatMap(offer => offerChannels(offer)));
-    const matched = allowed.filter(type => present.size === 0 || present.has(type));
-    return matched.length ? matched : allowed;
+    return allowed.filter(type => present.has(type));
 }
 
 export function channelPrice(offer: CagOffer | undefined, checkoutType: string): ChannelPrice | undefined {
@@ -956,9 +1126,42 @@ export function asProducts(payload: Record<string, unknown> | null | undefined):
     return Array.isArray(products) ? products as ProductHit[] : [];
 }
 
+function asFacetValue(raw: unknown): FacetValue | null {
+    const node = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+    if (!node) {
+        return null;
+    }
+    const code = asCode(node.code) || asText(node.code);
+    const children = Array.isArray(node.facetValueData)
+        ? node.facetValueData.map(asFacetValue).filter((value): value is FacetValue => Boolean(value))
+        : [];
+    const query = node.query && typeof node.query === 'object' ? node.query as FacetValue['query'] : undefined;
+    return {
+        code: code || asText(node.name),
+        name: asText(node.name) || code,
+        count: typeof node.count === 'number' ? node.count : undefined,
+        selected: Boolean(node.selected),
+        query,
+        ...(children.length ? { facetValueData: children } : {})
+    };
+}
+
 export function asFacets(payload: Record<string, unknown> | null | undefined): SearchFacet[] {
     const facets = searchPage(payload).facets;
-    return Array.isArray(facets) ? facets as SearchFacet[] : [];
+    if (!Array.isArray(facets)) {
+        return [];
+    }
+    return facets.map(raw => {
+        const node = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+        const values = Array.isArray(node.values)
+            ? node.values.map(asFacetValue).filter((value): value is FacetValue => Boolean(value?.code))
+            : [];
+        return {
+            code: asCode(node.code) || asText(node.code),
+            name: asText(node.name) || asCode(node.code) || asText(node.code),
+            values
+        };
+    }).filter(facet => facet.code && (facet.values || []).length > 0);
 }
 
 function positiveInt(value: unknown): number | null {
@@ -1134,8 +1337,11 @@ export function normalizeOccSearchQuery(query: string): string {
     });
 }
 
+/** First PLP request before facets load. After that, collection codes come from OCC facet values. */
 export function collectionPointQuery(mode: ShopperMode): string {
-    const points = mode === 'traveller' ? TRAVELLER_POINTS : NON_TRAVELLER_POINTS;
+    const points = mode === 'traveller'
+        ? TRAVELLER_POINTS
+        : ['HOMEDELIVERYNONTRAVELLER/ODD', 'HOMEDELIVERYNONTRAVELLER/REGULAR', 'LANDSIDE'];
     return points.map(point => `:cagCollectionPoint:${point}`).join('');
 }
 
@@ -1158,15 +1364,107 @@ export function facetQueryValue(value: FacetValue | undefined): string | undefin
     return value?.query?.query?.value;
 }
 
+export function selectedFacetValues(query: string, facetCode: string): string[] {
+    return parseSolrQuery(query).terms.filter(term => term.key === facetCode && term.value).map(term => term.value);
+}
+
+export function withFacetValues(query: string, facetCode: string, values: string[]): string {
+    const parsed = parseSolrQuery(query);
+    const others = parsed.terms.filter(term => term.key !== facetCode);
+    const unique: string[] = [];
+    for (const value of values) {
+        const next = String(value || '').trim();
+        if (!next || unique.includes(next)) {
+            continue;
+        }
+        unique.push(next);
+    }
+    return serializeSolrQuery({
+        ...parsed,
+        terms: [...others, ...unique.map(value => ({ key: facetCode, value }))]
+    });
+}
+
+export function facetValueCodes(facet: SearchFacet): string[] {
+    return (facet.values || []).map(value => value.code).filter(Boolean);
+}
+
+export function withAllFacetValues(query: string, facet: SearchFacet): string {
+    return withFacetValues(query, facet.code, facetValueCodes(facet));
+}
+
+export function facetTitle(facet: SearchFacet): string {
+    return String(facet.name || facet.code || 'Filter');
+}
+
+function facetText(facet: SearchFacet): string {
+    return `${facet.code || ''} ${facet.name || ''}`.toLowerCase();
+}
+
+export function facetHasChildren(facet: SearchFacet): boolean {
+    return (facet.values || []).some(value => (value.facetValueData || []).length > 0);
+}
+
+export function isCollectionFacet(facet: SearchFacet): boolean {
+    return /collection/i.test(facetText(facet));
+}
+
+export function isPriceFacet(facet: SearchFacet): boolean {
+    return /price/i.test(facetText(facet));
+}
+
+export function isCategoryFacet(facet: SearchFacet): boolean {
+    return /category/i.test(facetText(facet)) || facetHasChildren(facet);
+}
+
+export function plpFacetWidget(facet: SearchFacet): 'collection' | 'chip' | 'tree' | 'price' | 'search' | 'checks' {
+    if (isCollectionFacet(facet)) {
+        return 'collection';
+    }
+    if (isPriceFacet(facet)) {
+        return 'price';
+    }
+    if (facetHasChildren(facet) || isCategoryFacet(facet)) {
+        return 'tree';
+    }
+    const count = (facet.values || []).length;
+    if (count > 20) {
+        return 'search';
+    }
+    if (count > 0 && count <= 8 && !facetHasChildren(facet)) {
+        return 'chip';
+    }
+    return 'checks';
+}
+
+export function liveFacets(facets: SearchFacet[]): SearchFacet[] {
+    return facets.filter(facet => facet.code && (facet.values || []).length > 0);
+}
+
+export function clearPlpFacets(query: string): string {
+    const parsed = parseSolrQuery(query);
+    return serializeSolrQuery({
+        text: parsed.text,
+        sort: parsed.sort,
+        terms: parsed.terms.filter(term => /collection/i.test(term.key))
+    });
+}
+
 export function appendFacet(query: string, facetCode: string, valueCode: string): string {
     if (facetCode === 'cagCategory') {
         return toggleCategoryFacet(query, valueCode);
     }
-    const token = `:${facetCode}:${valueCode}`;
-    if (query.includes(token)) {
-        return query.replace(token, '');
-    }
-    return `${query}${token}`;
+    const current = selectedFacetValues(query, facetCode);
+    const next = current.includes(valueCode)
+        ? current.filter(value => value !== valueCode)
+        : [...current, valueCode];
+    return withFacetValues(query, facetCode, next);
+}
+
+export function withPriceRange(query: string, facetCode: string, min: number, max: number): string {
+    const lo = Number.isFinite(min) ? Math.max(0, min) : 0;
+    const hi = Number.isFinite(max) ? Math.max(lo, max) : lo;
+    return withFacetValues(query, facetCode, [`[${lo} TO ${hi}]`]);
 }
 
 export async function resolveOffer(session: CommerceSession, raw: string): Promise<{ offerCode: string; product?: ProductHit; offers: CagOffer[] }> {
@@ -1221,10 +1519,28 @@ export type CartEntry = {
 export type CartShopGroup = {
     merchant?: string;
     merchantId?: string;
+    shopName?: string;
+    seller?: string;
     totalItems?: number;
     subTotal?: Money;
     orderEntries?: CartEntry[];
 };
+
+export function shopDisplayName(shop: CartShopGroup | undefined): string {
+    if (!shop) {
+        return '';
+    }
+    const products = (shop.orderEntries || [])
+        .map(entry => asText(entry.product?.name))
+        .filter(Boolean)
+        .map(name => name.toLowerCase());
+    const candidates = [shop.shopName, shop.merchant, shop.seller, shop.merchantId].map(asText).filter(Boolean);
+    const hit = candidates.find(value => {
+        const lower = value.toLowerCase();
+        return !products.some(name => name === lower || name.includes(lower) || lower.includes(name));
+    });
+    return hit || '';
+}
 
 export type CartGroup = {
     checkoutType?: string;
@@ -1332,14 +1648,13 @@ export function pwpCheckoutType(pwp: PurchaseWithPurchase, cartTypes: string[], 
     const nonTraveller = pwp.collectionType?.nonTraveller;
     const candidates: CheckoutType[] = mode === 'traveller'
         ? [
-            ...(traveller?.arrival ? ['ARRIVAL' as const] : []),
             ...(traveller?.departure ? ['DEPARTURE' as const] : []),
+            ...(traveller?.arrival ? ['ARRIVAL' as const] : []),
             ...(traveller?.sgDelivery ? ['HOMEDELIVERYTRAVELLER' as const] : [])
         ]
         : [
-            ...(nonTraveller?.homeNonTraveller ? ['HOMEDELIVERYNONTRAVELLER' as const] : []),
-            ...(nonTraveller?.landSidePickup ? ['LANDSIDE' as const] : []),
-            ...(nonTraveller?.changiConnectDelivery ? ['HOMEDELIVERYNONTRAVELLER' as const] : [])
+            ...(nonTraveller?.homeNonTraveller || nonTraveller?.changiConnectDelivery ? ['HOMEDELIVERYNONTRAVELLER' as const] : []),
+            ...(nonTraveller?.landSidePickup ? ['LANDSIDE' as const] : [])
         ];
     return candidates.find(type => allowed.has(type)) || candidates[0] || defaultCheckoutType(mode);
 }
@@ -2058,7 +2373,33 @@ export type DeliveryDetail = {
 
 export type ShippingOption = {
     code?: string;
+    name?: string;
+    merchant?: string;
+    shopName?: string;
     deliveryDetails?: DeliveryDetail[];
+};
+
+export type ShippingOptionRow = {
+    code?: string;
+    deliveryDetail: Record<string, unknown>;
+};
+
+export type ShippingOptionPick = {
+    shippingCode?: string;
+    detailCode?: string;
+    deliveryDate?: string;
+    deliverySlot?: string;
+};
+
+export type CollectionDetail = {
+    code?: string;
+    name?: string;
+    displayName?: string;
+    formattedAddress?: string;
+    address?: string;
+    mapUrl?: string;
+    earliestCollectionDate?: string;
+    availableCollectionSlots?: DeliverySlot[];
 };
 
 export type SavedAddress = {
@@ -2093,9 +2434,39 @@ export function asShippingOptions(payload: Record<string, unknown> | null | unde
         }));
         return {
             code: asCode(option.code) || undefined,
+            name: asText(option.name) || asText(option.shippingMode) || asCode(option.code),
+            merchant: asText(option.merchant) || asText(option.shopName) || asText(option.seller),
+            shopName: asText(option.shopName) || asText(option.merchant),
             deliveryDetails: details
         };
     }).filter(option => option.code && (option.deliveryDetails || []).length > 0);
+}
+
+export function asCollectionDetails(payload: Record<string, unknown> | null | undefined): CollectionDetail[] {
+    const list = payload?.collectionDetails;
+    if (!Array.isArray(list)) {
+        return [];
+    }
+    return list.map(raw => {
+        const point = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const slots = Array.isArray(point.availableCollectionSlots)
+            ? (point.availableCollectionSlots as DeliverySlot[]).map(slot => ({
+                ...slot,
+                code: asCode(slot.code) || slot.code,
+                name: slot.name || slot.code
+            }))
+            : [];
+        return {
+            code: asCode(point.code) || asText(point.name) || undefined,
+            name: asText(point.name) || asText(point.displayName),
+            displayName: asText(point.displayName) || asText(point.name),
+            formattedAddress: asText(point.formattedAddress) || asText(point.address),
+            address: asText(point.address) || asText(point.formattedAddress),
+            mapUrl: asText(point.mapUrl),
+            earliestCollectionDate: asText(point.earliestCollectionDate),
+            availableCollectionSlots: slots
+        };
+    }).filter(point => point.code || point.name);
 }
 
 export function asCode(value: unknown): string {
@@ -2190,26 +2561,47 @@ export function firstActiveSlot(detail: DeliveryDetail | undefined): DeliverySlo
     return (detail?.availableDeliverySlots || []).find(slot => slot.active) || detail?.availableDeliverySlots?.[0];
 }
 
+function shippingDetailField(row: ShippingOptionRow | undefined, key: string): string {
+    const detail = row?.deliveryDetail;
+    if (!detail || typeof detail !== 'object') {
+        return '';
+    }
+    const value = detail[key];
+    return value == null ? '' : String(value);
+}
+
 export function buildShippingOptionsPayload(
     options: ShippingOption[],
-    pick: { shippingCode?: string; detailCode?: string; deliveryDate?: string; deliverySlot?: string }
-): Array<{ code?: string; deliveryDetail: Record<string, unknown> }> {
-    const selectedCode = pick.shippingCode;
-    const source = selectedCode
-        ? options.filter(option => option.code === selectedCode)
-        : options;
-    const rows = (source.length ? source : options).map(option => {
+    pick: ShippingOptionPick = {},
+    previous: ShippingOptionRow[] = []
+): ShippingOptionRow[] {
+    const prevByCode = new Map(
+        previous.filter(row => row.code).map(row => [String(row.code), row])
+    );
+    const occDate = (detail?: DeliveryDetail) =>
+        toOccLocalDateTime(detail?.earliestDeliveryDate || detail?.latestDeliveryDate);
+    const rows = options.map(option => {
         const details = option.deliveryDetails || [];
-        const selected = details.find(detail => detail.code === pick.detailCode)
+        const prev = option.code ? prevByCode.get(option.code) : undefined;
+        const overlay = Boolean(option.code && pick.shippingCode && option.code === pick.shippingCode);
+        const wanted = overlay ? pick.detailCode : shippingDetailField(prev, 'code');
+        const selected = details.find(detail => detail.code === wanted)
             || details.find(detail => detail.preselect)
             || details[0];
-        const usePick = option.code === pick.shippingCode && selected?.code === pick.detailCode;
+        const usePick = overlay && selected?.code === pick.detailCode;
+        const usePrev = !usePick && Boolean(prev) && shippingDetailField(prev, 'code') === (selected?.code || '');
         const slot = usePick
             ? (pick.deliverySlot || null)
-            : (firstActiveSlot(selected)?.code || null);
-        const occDate = (detail?: DeliveryDetail) =>
-            toOccLocalDateTime(detail?.earliestDeliveryDate || detail?.latestDeliveryDate);
-        const date = toOccLocalDateTime(usePick ? (pick.deliveryDate || occDate(selected)) : occDate(selected));
+            : usePrev
+                ? (shippingDetailField(prev, 'deliverySlot') || firstActiveSlot(selected)?.code || null)
+                : (firstActiveSlot(selected)?.code || null);
+        const date = toOccLocalDateTime(
+            usePick
+                ? (pick.deliveryDate || occDate(selected))
+                : usePrev
+                    ? (shippingDetailField(prev, 'deliveryDate') || occDate(selected))
+                    : occDate(selected)
+        );
         return {
             code: option.code,
             deliveryDetail: {
@@ -2234,6 +2626,26 @@ export function buildShippingOptionsPayload(
             ...(pick.deliverySlot ? { deliverySlot: pick.deliverySlot } : {})
         }
     }];
+}
+
+export function shippingOptionsCoverAllModes(
+    options: ShippingOption[],
+    rows?: ShippingOptionRow[] | unknown[]
+): boolean {
+    const payload = Array.isArray(rows) ? rows as ShippingOptionRow[] : [];
+    if (!options.length) {
+        return payload.length > 0;
+    }
+    return options.every(option => {
+        const row = payload.find(item => item && item.code === option.code);
+        const detailCode = shippingDetailField(row, 'code');
+        const date = shippingDetailField(row, 'deliveryDate');
+        const selected = (option.deliveryDetails || []).find(detail => detail.code === detailCode)
+            || option.deliveryDetails?.[0];
+        const needsSlot = (selected?.availableDeliverySlots || []).length > 0;
+        const slot = shippingDetailField(row, 'deliverySlot');
+        return Boolean(option.code && detailCode && date && (!needsSlot || slot));
+    });
 }
 
 export function ciamUidOf(session: CommerceSession | null | undefined): string {
@@ -2283,6 +2695,7 @@ type CheckoutDraftDelivery = {
     addressId?: string;
     shippingCode?: string;
     detailCode?: string;
+    shippingModeCount?: number;
     shippingOptions?: unknown[];
 };
 
@@ -2334,6 +2747,8 @@ export function checkoutCollectionGaps(
         && String(draft.delivery.addressId || '').trim()
         && Array.isArray(draft.delivery.shippingOptions)
         && draft.delivery.shippingOptions.length > 0
+        && (Number(draft.delivery.shippingModeCount || 0) <= 0
+            || draft.delivery.shippingOptions.length >= Number(draft.delivery.shippingModeCount))
     )) {
         missing.push('home delivery');
     }

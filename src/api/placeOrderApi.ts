@@ -59,3 +59,26 @@ export const getPlaceBatch = (jobId: string) =>
 
 export const cancelPlaceBatch = (jobId: string) =>
     hubJson<PlaceBatchStatus>(`/api/commerce/place-batch/${jobId}/cancel`, { method: 'PUT' });
+
+export type PlaceSavedUser = {
+    email: string;
+    hasPassword?: boolean;
+    hasToken?: boolean;
+};
+
+export const listPlaceUsers = () => hubJson<PlaceSavedUser[]>('/api/commerce/place-users');
+
+export const savePlaceUser = (body: { email: string; password?: string; accessToken?: string }) =>
+    hubJson<PlaceSavedUser>('/api/commerce/place-users', {
+        method: 'POST',
+        body: JSON.stringify(body)
+    });
+
+export const updatePlaceUser = (body: { email: string; password?: string; accessToken?: string }) =>
+    hubJson<PlaceSavedUser>('/api/commerce/place-users', {
+        method: 'PUT',
+        body: JSON.stringify(body)
+    });
+
+export const deletePlaceUser = (email: string) =>
+    hubJson<{ status: string }>(`/api/commerce/place-users?email=${encodeURIComponent(email)}`, { method: 'DELETE' });

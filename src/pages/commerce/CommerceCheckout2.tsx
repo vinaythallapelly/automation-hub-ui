@@ -125,6 +125,12 @@ export const CommerceCheckout2: React.FC = () => {
                 if (draft.delivery?.addressId && draft.delivery.shippingOptions) {
                     await commerceSaveDelivery(session, {
                         addressId: draft.delivery.addressId,
+                        firstName: draft.delivery.firstName,
+                        lastName: draft.delivery.lastName,
+                        line1: draft.delivery.line1,
+                        postalCode: draft.delivery.postalCode,
+                        phone: draft.delivery.phone,
+                        town: draft.delivery.town,
                         shippingOptions: draft.delivery.shippingOptions
                     });
                 } else {

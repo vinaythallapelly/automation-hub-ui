@@ -304,3 +304,88 @@ export const runHacInspector = (payload: Pick<HacFileRequest, 'env' | 'hacUrl' |
         method: 'POST',
         body: JSON.stringify(payload)
     });
+
+export type RewardsInspectorMatch = {
+    uid?: string;
+    originalUid?: string;
+    customerID?: string;
+    ciamUID?: string;
+    email?: string;
+};
+
+export type AtlasInspectorCall = {
+    method?: string;
+    signature?: string;
+    request?: unknown;
+    response?: unknown;
+    ok?: boolean;
+    error?: string;
+    durationMs?: number;
+};
+
+export type RewardsInspectorSnapshot = {
+    error?: string;
+    lookup?: string;
+    uid?: string;
+    originalUid?: string;
+    customerID?: string;
+    ciamUID?: string;
+    cardNumber?: string;
+    email?: string;
+    name?: string;
+    groups?: string[];
+    memberType?: string;
+    currentTier?: string;
+    matches?: RewardsInspectorMatch[];
+    crPoints?: Record<string, unknown>;
+    skyTrax?: Record<string, unknown>;
+    atlas?: {
+        bean?: string | null;
+        className?: string;
+        similar?: string[];
+        discoveredMethods?: string[];
+        calls?: AtlasInspectorCall[];
+    };
+};
+
+export type RewardsInspectorResult = {
+    ok: boolean;
+    env: string;
+    hacUrl: string;
+    output?: string;
+    script?: string;
+    error?: string;
+    snapshot?: RewardsInspectorSnapshot;
+};
+
+export const runHacRewardsInspector = (payload: {
+    env: string;
+    lookup?: string;
+    email?: string;
+    ciamUid?: string;
+    cardNumber?: string;
+    hacUrl?: string;
+    headless?: boolean;
+}) =>
+    hubJson<RewardsInspectorResult>('/api/hac/inspector/rewards', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+    });
+
+export type RewardsSavedUser = {
+    email?: string;
+    ciamUid?: string;
+    cardNumber?: string;
+    updatedAt?: string;
+};
+
+export const listRewardsUsers = () => hubJson<RewardsSavedUser[]>('/api/commerce/rewards-users');
+
+export const saveRewardsUser = (body: RewardsSavedUser) =>
+    hubJson<RewardsSavedUser>('/api/commerce/rewards-users', {
+        method: 'POST',
+        body: JSON.stringify(body)
+    });
+
+export const deleteRewardsUser = (key: string) =>
+    hubJson<{ status: string }>(`/api/commerce/rewards-users?key=${encodeURIComponent(key)}`, { method: 'DELETE' });
