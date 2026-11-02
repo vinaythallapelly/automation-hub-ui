@@ -435,8 +435,193 @@ export const commerceSearch = (session: CommerceSession, query: string, currentP
 export const commerceProduct = (session: CommerceSession, productCode: string, fields = loadOccFields()) =>
     post<ProductHit>('/api/commerce/products', sessionBody(session, { productCode, fields }));
 
-export const commerceCreateCart = (session: CommerceSession) =>
-    post<Record<string, unknown>>('/api/commerce/carts', sessionBody(session));
+export const commerceCreateCart = (session: CommerceSession, referenceGuid?: string) =>
+    post<Record<string, unknown>>('/api/commerce/carts', sessionBody(session, referenceGuid ? { referenceGuid } : {}));
+
+export const commerceShopTogetherEnable = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/enable', sessionBody(session));
+
+export const commerceShopTogetherHasList = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/has', sessionBody(session));
+
+export const commerceShopTogetherHomepage = (session: CommerceSession, role?: 'shopper' | 'buyer') =>
+    post<Record<string, unknown>>('/api/commerce/weshop/homepage', sessionBody(session, role ? { shopTogetherRole: role } : {}));
+
+export const commerceCreateShopTogether = (session: CommerceSession, payload: {
+    name: string;
+    note?: string;
+    collectionPoint: string;
+    expiryDate: string;
+    brands?: string[];
+    merchants?: string[];
+    staffPrice?: boolean;
+    salePrice?: boolean;
+    productCodes?: string[];
+    campaignExpiryDate?: string;
+}, campaign = false) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/create', sessionBody(session, { payload, campaign }));
+
+export const commerceJoinShopTogether = (session: CommerceSession, listCode: string) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/join', sessionBody(session, { listCode }));
+
+export const commerceLeaveShopTogether = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/leave', sessionBody(session));
+
+export const commerceDeleteShopTogether = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/delete', sessionBody(session));
+
+export const commerceUpdateShopTogether = (session: CommerceSession, payload: Record<string, unknown>) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/update', sessionBody(session, { payload }));
+
+export const commerceShopTogetherPreLanding = (session: CommerceSession, listCode: string) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/pre-landing', sessionBody(session, { listCode }));
+
+export const commerceShopTogetherCart = (session: CommerceSession, role: 'shopper' | 'buyer' = 'shopper') =>
+    post<Record<string, unknown>>('/api/commerce/weshop/cart', sessionBody(session, { shopTogetherRole: role }));
+
+export const commerceShopTogetherCount = (session: CommerceSession, role: 'shopper' | 'buyer' = 'shopper') =>
+    post<Record<string, unknown>>('/api/commerce/weshop/count', sessionBody(session, { shopTogetherRole: role }));
+
+export const commerceAddShopTogetherEntry = (
+    session: CommerceSession,
+    offerCode: string,
+    quantity: number,
+    checkoutType: string,
+    role: 'shopper' | 'buyer' = 'shopper'
+) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/entries', sessionBody(session, {
+        productCode: offerCode,
+        quantity,
+        checkoutType,
+        shopTogetherRole: role
+    }));
+
+export const commerceRemoveShopTogetherEntry = (
+    session: CommerceSession,
+    offerCode: string,
+    role: 'shopper' | 'buyer',
+    weShopCartCode?: string
+) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/entries/remove', sessionBody(session, {
+        offerCode,
+        shopTogetherRole: role,
+        ...(weShopCartCode ? { weShopCartCode } : {})
+    }));
+
+export const commerceShopTogetherQty = (
+    session: CommerceSession,
+    offerCode: string,
+    quantity: number,
+    role: 'shopper' | 'buyer',
+    extra: { entryNumber?: number; buyers?: string } = {}
+) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/entries/qty', sessionBody(session, {
+        offerCode,
+        productCode: offerCode,
+        quantity,
+        shopTogetherRole: role,
+        ...(extra.entryNumber != null ? { entryNumber: extra.entryNumber } : {}),
+        ...(extra.buyers ? { buyers: extra.buyers } : {})
+    }));
+
+export const commerceShopTogetherLock = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/lock', sessionBody(session));
+
+export const commerceShopTogetherFinalPrice = (session: CommerceSession, buyers: string) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/final-price', sessionBody(session, { buyers }));
+
+export const commerceRemoveShopTogetherBuyers = (session: CommerceSession, buyers: string) =>
+    post<Record<string, unknown>>('/api/commerce/weshop/buyers/remove', sessionBody(session, { buyers }));
+
+export type ShopTogetherContext = {
+    enabled: boolean;
+    hasList: boolean;
+    staffUser: boolean;
+    shopper: boolean;
+    checkoutType?: string;
+    collectionPoint?: string;
+    expiryDate?: string;
+    deadlineLabel?: string;
+    name?: string;
+    code?: string;
+    url?: string;
+};
+
+function shopTogetherFlag(node: Record<string, unknown> | null | undefined, keys: string[]): boolean | null {
+    if (!node) {
+        return null;
+    }
+    for (const key of keys) {
+        const value = node[key];
+        if (typeof value === 'boolean') {
+            return value;
+        }
+        if (value === 'true' || value === 'false') {
+            return value === 'true';
+        }
+    }
+    return null;
+}
+
+function shopTogetherText(node: Record<string, unknown> | null | undefined, keys: string[]): string {
+    if (!node) {
+        return '';
+    }
+    for (const key of keys) {
+        const value = node[key];
+        if (value != null && String(value).trim()) {
+            return String(value).trim();
+        }
+    }
+    return '';
+}
+
+export function formatShopTogetherDeadline(value: unknown): string {
+    if (value == null || value === '') {
+        return '';
+    }
+    const date = typeof value === 'number' ? new Date(value) : new Date(String(value));
+    if (Number.isNaN(date.getTime())) {
+        return String(value);
+    }
+    const day = String(date.getDate()).padStart(2, '0');
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    return `${day}/${month}/${date.getFullYear()}`;
+}
+
+export async function loadShopTogetherContext(session: CommerceSession): Promise<ShopTogetherContext> {
+    const [enableBody, hasBody] = await Promise.all([
+        commerceShopTogetherEnable(session).catch(() => null),
+        commerceShopTogetherHasList(session).catch(() => null)
+    ]);
+    const enable = asRecord(enableBody);
+    const has = asRecord(hasBody);
+    const shopper = shopTogetherFlag(has, ['shopper']) ?? false;
+    const homeBody = shopTogetherFlag(has, ['hasWeShopCart', 'hasWeShop'])
+        ? await commerceShopTogetherHomepage(session, shopper ? 'shopper' : 'buyer').catch(() => null)
+        : null;
+    const home = asRecord(homeBody);
+    const collectionPoint = shopTogetherText(home, ['collectionPoint']) || shopTogetherText(has, ['checkoutType']);
+    const expiry = home?.expiryDate ?? home?.campaignExpiryDate;
+    return {
+        enabled: shopTogetherFlag(enable, ['shopTogetherActive'])
+            ?? shopTogetherFlag(has, ['shopTogetherEnabled'])
+            ?? true,
+        hasList: Boolean(
+            shopTogetherFlag(has, ['hasWeShopCart', 'hasWeShop'])
+            || shopTogetherText(home, ['code', 'name'])
+        ),
+        staffUser: shopTogetherFlag(has, ['staffUser']) ?? false,
+        shopper: shopper || Boolean(shopTogetherText(home, ['code'])),
+        checkoutType: shopTogetherText(has, ['checkoutType']) || collectionPoint || undefined,
+        collectionPoint: collectionPoint || undefined,
+        expiryDate: expiry == null ? undefined : String(expiry),
+        deadlineLabel: formatShopTogetherDeadline(expiry) || undefined,
+        name: shopTogetherText(home, ['name']) || undefined,
+        code: shopTogetherText(home, ['code']) || shopTogetherText(has, ['code']) || undefined,
+        url: shopTogetherText(home, ['url']) || undefined
+    };
+}
 
 export const commerceGetCart = (session: CommerceSession) =>
     post<Record<string, unknown>>('/api/commerce/carts/get', sessionBody(session));
@@ -454,6 +639,31 @@ export const commercePatchQty = (session: CommerceSession, entryNumber: number, 
 
 export const commerceRemoveEntry = (session: CommerceSession, entryNumber: number) =>
     post<Record<string, unknown>>('/api/commerce/carts/entries/remove', sessionBody(session, { entryNumber }));
+
+export const commerceCheckEntries = (session: CommerceSession, selectedEntries: SelectedCartEntry[]) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries/check', sessionBody(session, { selectedEntries }));
+
+export const commerceUncheckEntries = (session: CommerceSession, selectedEntries: SelectedCartEntry[]) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries/uncheck', sessionBody(session, { selectedEntries }));
+
+export const commerceRemoveWishlistEntries = (session: CommerceSession, selectedEntries: SelectedCartEntry[]) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries/wishlist/remove', sessionBody(session, { selectedEntries }));
+
+export const commerceUpdateWishlistQty = (
+    session: CommerceSession,
+    offerId: string,
+    checkoutType: string,
+    quantity: number,
+    pwpCode?: string,
+    oddEntry?: boolean
+) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries/wishlist/qty', sessionBody(session, {
+        productCode: offerId,
+        checkoutType,
+        quantity,
+        ...(pwpCode ? { pwpCode } : {}),
+        ...(oddEntry != null ? { oddEntry } : {})
+    }));
 
 export const commerceApplyVoucher = (session: CommerceSession, voucherId: string) =>
     post<Record<string, unknown>>('/api/commerce/carts/vouchers', sessionBody(session, { voucherId }));
@@ -720,7 +930,7 @@ export function cartIdFrom(cart: Record<string, unknown> | null | undefined, use
 export async function ensureCommerceCart(session: CommerceSession): Promise<{ session: CommerceSession; cart: Record<string, unknown> }> {
     const userId = session.userId || 'anonymous';
     const attempts: string[] = [];
-    if (session.cartId && !(looksLikeGuid(session.cartId) && !isAnonymousUser(userId))) {
+    if (session.cartId) {
         attempts.push(session.cartId);
     }
     if (!isAnonymousUser(userId)) {
@@ -922,8 +1132,156 @@ export function voucherDiscount(voucher: AppliedVoucher, cart: Record<string, un
     return undefined;
 }
 
+export function cartEntrySelected(entry: CartEntry | undefined): boolean {
+    return entry?.selected !== false;
+}
+
+export function selectedCartEntries(cart: Record<string, unknown> | null | undefined): CartEntry[] {
+    return asEntries(cart).filter(cartEntrySelected);
+}
+
+export function cartLineQty(entry: CartEntry | undefined): number {
+    const qty = Number(entry?.quantity || 0);
+    return Number.isFinite(qty) && qty > 0 ? qty : 0;
+}
+
 export function cartItemCount(cart: Record<string, unknown> | null | undefined): number {
-    return Number(cart?.totalItems || cart?.totalUnitCount || asEntries(cart).length || 0);
+    const entries = asEntries(cart);
+    if (entries.length) {
+        return selectedCartEntries(cart).reduce((sum, entry) => sum + cartLineQty(entry), 0);
+    }
+    return Number(cart?.totalItems || cart?.totalUnitCount || 0);
+}
+
+/** Header / title bag count from OCC GET …/carts/{id}/getAllTotalUnitCount. */
+export function cartBagCount(cart: Record<string, unknown> | null | undefined): number {
+    if (cart == null || cart.allTotalUnitCount == null || cart.allTotalUnitCount === '') {
+        return Number(cart?.totalUnitCount || cart?.totalItems || 0);
+    }
+    const count = Number(cart.allTotalUnitCount);
+    return Number.isFinite(count) && count >= 0 ? count : 0;
+}
+
+export type MultiCartBag = {
+    type?: string;
+    cartId?: string;
+    count?: number;
+    shopTogether?: boolean;
+    travelMode?: string;
+};
+
+export function asMultiCarts(cart: Record<string, unknown> | null | undefined): MultiCartBag[] {
+    const list = asCart(cart).multiCarts;
+    return Array.isArray(list) ? list as MultiCartBag[] : [];
+}
+
+export function travelModeOfCheckout(checkoutType?: string): 'TRAVELLER' | 'NONTRAVELLER' | '' {
+    if (!checkoutType) {
+        return '';
+    }
+    if (checkoutType === 'HOMEDELIVERYNONTRAVELLER' || checkoutType === 'LANDSIDE' || checkoutType === 'CHANGICONNECT') {
+        return 'NONTRAVELLER';
+    }
+    return 'TRAVELLER';
+}
+
+export function shopperModeOfTravel(mode?: string): ShopperMode {
+    return mode === 'NONTRAVELLER' ? 'nonTraveller' : 'traveller';
+}
+
+export function bagForShopperMode(cart: Record<string, unknown> | null | undefined, mode: ShopperMode, shopTogether = false): MultiCartBag | undefined {
+    const wanted = mode === 'nonTraveller' ? 'NONTRAVELLER' : 'TRAVELLER';
+    return asMultiCarts(cart).find(bag => {
+        const travel = bag.travelMode || String(bag.type || '').replace('_SHOPTOGETHER', '');
+        const together = Boolean(bag.shopTogether) || String(bag.type || '').includes('SHOPTOGETHER');
+        return travel === wanted && together === shopTogether;
+    });
+}
+
+export function bagCountForShopperMode(cart: Record<string, unknown> | null | undefined, mode: ShopperMode): number {
+    return Number(bagForShopperMode(cart, mode, false)?.count || 0);
+}
+
+export function bagCountShopTogether(cart: Record<string, unknown> | null | undefined): number {
+    return asMultiCarts(cart)
+        .filter(bag => Boolean(bag.shopTogether) || String(bag.type || '').includes('SHOPTOGETHER'))
+        .reduce((sum, bag) => sum + Number(bag.count || 0), 0);
+}
+
+export async function ensureCartForMode(
+    session: CommerceSession,
+    mode: ShopperMode
+): Promise<{ session: CommerceSession; cart: Record<string, unknown> }> {
+    const bound = await ensureCommerceCart(session);
+    const match = bagForShopperMode(bound.cart, mode, false);
+    if (match?.cartId) {
+        const already = sameCartRef(bound.cart, match.cartId, bound.session.userId)
+            && sameCartRef(bound.session, match.cartId, bound.session.userId);
+        if (already) {
+            return { session: { ...bound.session, cartId: match.cartId }, cart: bound.cart };
+        }
+        const cart = asCart(await commerceGetCart({ ...bound.session, cartId: match.cartId }));
+        return { session: { ...bound.session, cartId: match.cartId }, cart };
+    }
+    const currentMode = travelModeOfLoadedCart(bound.cart, bound.session.cartId);
+    const wanted = mode === 'nonTraveller' ? 'NONTRAVELLER' : 'TRAVELLER';
+    if (!currentMode || currentMode === wanted) {
+        return bound;
+    }
+    const referenceGuid = isAnonymousUser(bound.session.userId)
+        ? String(bound.cart.guid || bound.session.cartId || '').trim()
+        : '';
+    const created = asCart(await commerceCreateCart(bound.session, referenceGuid || undefined));
+    const cartId = String(created.cartId || created.guid || cartIdFrom(created, bound.session.userId) || '').trim();
+    if (!cartId) {
+        throw new Error('OCC create cart returned no cart id for the other travel mode');
+    }
+    return { session: { ...bound.session, cartId }, cart: created };
+}
+
+function sameCartRef(
+    source: { cartId?: string; guid?: string; code?: string } | Record<string, unknown> | null | undefined,
+    cartId: string,
+    userId?: string
+): boolean {
+    if (!source || !cartId) {
+        return false;
+    }
+    const node = source as Record<string, unknown>;
+    const ids = [node.cartId, node.guid, node.code, cartIdFrom(node, userId)]
+        .map(value => String(value || '').trim())
+        .filter(Boolean);
+    return ids.includes(cartId);
+}
+
+function travelModeOfLoadedCart(cart: Record<string, unknown>, cartId?: string): string {
+    const bags = asMultiCarts(cart);
+    const current = bags.find(bag => bag.cartId === cartId)
+        || bags.find(bag => sameCartRef(cart, String(bag.cartId || ''), undefined));
+    return current?.travelMode || String(current?.type || '').replace('_SHOPTOGETHER', '')
+        || travelModeOfCheckout(asCartGroups(cart)[0]?.checkoutType);
+}
+
+export type SelectedCartEntry = {
+    offerId: string;
+    checkoutType?: string;
+    pwpCode?: string;
+    oddEntry?: boolean;
+    staffExclusive?: boolean;
+};
+
+export function selectedEntryPayload(entry: CartEntry): SelectedCartEntry | null {
+    const offerId = String(entry.offerId || '').trim();
+    if (!offerId) {
+        return null;
+    }
+    return {
+        offerId,
+        checkoutType: entry.checkoutType || '',
+        pwpCode: entry.pwpCode || '',
+        oddEntry: Boolean(entry.oddEntry),
+        staffExclusive: Boolean(entry.staffExclusive)
+    };
 }
 
 export function collectOffers(product: ProductHit | Record<string, unknown> | null | undefined): CagOffer[] {
@@ -960,6 +1318,32 @@ export function loadShopperMode(): ShopperMode {
 
 export function saveShopperMode(mode: ShopperMode) {
     localStorage.setItem(COMMERCE_MODE_KEY, mode);
+}
+
+export type CartView = ShopperMode | 'shopTogether';
+
+export function loadCartView(): CartView {
+    const raw = localStorage.getItem(COMMERCE_CART_VIEW_KEY);
+    if (raw === 'shopTogether' || raw === 'traveller' || raw === 'nonTraveller') {
+        return raw;
+    }
+    return loadShopperMode();
+}
+
+export function saveCartView(view: CartView) {
+    localStorage.setItem(COMMERCE_CART_VIEW_KEY, view);
+    if (view !== 'shopTogether') {
+        saveShopperMode(view);
+    }
+}
+
+export function cartSwitchMessage(mode: CartView): string {
+    if (mode === 'shopTogether') {
+        return 'You are viewing the ShopTogether bag. Traveller and Non-traveller items stay in their own carts.';
+    }
+    return mode === 'traveller'
+        ? 'You are viewing the Traveller shopping cart. Non-traveller items stay in a separate bag.'
+        : 'You are viewing the Non-traveller shopping cart. Traveller items stay in a separate bag.';
 }
 
 export function checkoutTypesForMode(mode: ShopperMode): CheckoutType[] {
@@ -1499,6 +1883,9 @@ export type CartEntry = {
     merchant?: string;
     selected?: boolean;
     pwp?: boolean;
+    pwpCode?: string;
+    oddEntry?: boolean;
+    staffExclusive?: boolean;
     gstAbsorbed?: boolean;
     bcrsEntry?: boolean;
     bcrsAmount?: Money;
@@ -2680,6 +3067,7 @@ export function userTokenOf(session: CommerceSession | null | undefined): string
 export const COMMERCE_PRODUCT_KEY = 'commerceSelectedProduct';
 export const COMMERCE_CHECKOUT_KEY = 'commerceCheckoutDraft';
 export const COMMERCE_MODE_KEY = 'commerceShopperMode';
+export const COMMERCE_CART_VIEW_KEY = 'commerceCartView';
 export const COMMERCE_FIELDS_KEY = 'commerceOccFields';
 export const CAG_PAYMENT_RESPONSE_KEY = 'cagPaymentResponse';
 export const CAG_PAYMENT_RAW_KEY = 'cagPaymentRaw';
@@ -2731,7 +3119,7 @@ export function checkoutCollectionGaps(
     draft: CheckoutCollectionDraft = readCheckoutDraft()
 ): string[] {
     const types = cartCheckoutTypes(cart);
-    const items = Number(cart?.totalItems || cart?.totalUnitCount || asEntries(cart).length || 0);
+    const items = cartItemCount(cart);
     const missing: string[] = [];
     if (!cart || items < 1) {
         missing.push('cart items');

@@ -2,7 +2,7 @@ import React from 'react';
 import { ChevronDown, ChevronRight, Copy, Trash2 } from 'lucide-react';
 import { CommerceSession, isCiamLoggedIn } from '../../api/commerceApi';
 import ProductPicker from './ProductPicker';
-import { PLACE_PAYMENTS, PlaceCustomer, PlaceOrderDraft, orderLines, withOrderLines } from './model';
+import { PLACE_ORDER_MAX_PARALLEL_USERS, PLACE_PAYMENTS, PlaceCustomer, PlaceOrderDraft, orderLines, withOrderLines } from './model';
 
 const OrderCard: React.FC<{
     index: number;
@@ -81,9 +81,9 @@ const OrderCard: React.FC<{
                         </label>
                         <label className="space-y-1">
                             <span className="text-[10px] font-bold uppercase text-muted-foreground">Copies of this recipe</span>
-                            <input type="number" min={1} max={10} value={order.copies} onChange={e => patch({ copies: Math.max(1, Number(e.target.value) || 1) })} className="w-full p-2 text-xs border rounded-lg" />
+                            <input type="number" min={1} value={order.copies} onChange={e => patch({ copies: Math.max(1, Number(e.target.value) || 1) })} className="w-full p-2 text-xs border rounded-lg" />
                         </label>
-                        <p className="text-[11px] text-muted-foreground self-end">Same email stays serial. Different emails start together (one browser each, cap 10).</p>
+                        <p className="text-[11px] text-muted-foreground self-end">Same email stays serial with unlimited copies. Different emails start together (one browser each, cap {PLACE_ORDER_MAX_PARALLEL_USERS}).</p>
                     </div>
                     {order.userSource === 'account' && !customers.find(item => item.email === order.email) && (
                         <div className="grid sm:grid-cols-2 gap-2">

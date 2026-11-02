@@ -6,18 +6,25 @@ import { parseCommerceError } from '../../api/commerceApi';
 import { channelOfSession } from '../../lib/hubEnv';
 import {
     cancelPlaceBatch,
+    clearPlaceBatches,
+    deletePlaceBatch,
     deletePlaceUser,
     getPlaceBatch,
+    listPlaceBatches,
     listPlaceUsers,
     PlaceBatchStatus,
+    PlaceBatchSummary,
     PlaceSavedUser,
+    rememberPlaceJobId,
+    rememberedPlaceJobId,
+    rerunPlaceBatch,
     savePlaceUser,
     startPlaceBatch,
     updatePlaceUser
 } from '../../api/placeOrderApi';
 import OrderCard from '../../components/place-order/OrderCard';
 import ProgressPanel from '../../components/place-order/ProgressPanel';
-import { cloneOrder, customerCanPlace, emptyCustomer, emptyOrder, mixedShopperError, orderLines, PlaceCustomer, PlaceOrderDraft } from '../../components/place-order/model';
+import { cloneOrder, customerCanPlace, emptyCustomer, emptyOrder, mixedShopperError, orderLines, PLACE_ORDER_MAX_PARALLEL_USERS, PlaceCustomer, PlaceOrderDraft } from '../../components/place-order/model';
 import {
     downloadSampleTxt,
     importSampleTxt,
@@ -118,6 +125,8 @@ const PlaceOrder: React.FC = () => {
     const [headless, setHeadless] = useState(false);
     const [validateCart, setValidateCart] = useState(false);
     const [job, setJob] = useState<PlaceBatchStatus | null>(null);
+    const [history, setHistory] = useState<PlaceBatchSummary[]>([]);
+    const [stopping, setStopping] = useState(false);
     const [busy, setBusy] = useState(false);
     const [scenarioSummary, setScenarioSummary] = useState('');
     const [pasteText, setPasteText] = useState('');
@@ -153,7 +162,36 @@ const PlaceOrder: React.FC = () => {
 
     useEffect(() => {
         void refreshUsers().catch(error => toast.error('Users failed', parseCommerceError(error)));
+        void restoreTracking();
     }, []);
+
+    const refreshHistory = async () => {
+        const rows = await listPlaceBatches();
+        setHistory(rows);
+        return rows;
+    };
+
+    const openJob = async (jobId: string) => {
+        const next = await getPlaceBatch(jobId);
+        rememberPlaceJobId(next.jobId);
+        setJob(next);
+        return next;
+    };
+
+    const restoreTracking = async () => {
+        try {
+            const rows = await refreshHistory();
+            const stored = rememberedPlaceJobId();
+            const pick = rows.find(row => row.status === 'running' || row.status === 'queued')
+                || rows.find(row => row.jobId === stored)
+                || rows[0];
+            if (pick?.jobId) {
+                await openJob(pick.jobId);
+            }
+        } catch (error) {
+            toast.error('Place history failed', parseCommerceError(error));
+        }
+    };
 
     const unusedCustomer = (existing: PlaceOrderDraft[]) => {
         const used = new Set(existing
@@ -171,18 +209,23 @@ const PlaceOrder: React.FC = () => {
             const user = resolvePlacingUser(order, customers, session || undefined);
             return user ? user.email.toLowerCase() : `current:${session?.userId || 'me'}`;
         })).size;
-        return { copies, products, uniqueUsers, workers: Math.min(10, uniqueUsers) };
+        return { copies, products, uniqueUsers, workers: Math.min(PLACE_ORDER_MAX_PARALLEL_USERS, uniqueUsers) };
     }, [orders, customers, session?.userId, session?.email, session?.token, session?.loginMode]);
 
     const errors = validate(orders, customers, session || undefined);
 
     useEffect(() => {
-        if (!job?.jobId || (job.status !== 'running' && job.status !== 'queued')) {
+        if (!job?.jobId || (job.status !== 'running' && job.status !== 'queued' && job.status !== 'cancelling')) {
             return;
         }
         poll.current = window.setInterval(() => {
             void getPlaceBatch(job.jobId)
-                .then(setJob)
+                .then(next => {
+                    setJob(next);
+                    if (next.status !== 'running' && next.status !== 'queued') {
+                        void refreshHistory().catch(() => undefined);
+                    }
+                })
                 .catch(() => undefined);
         }, 1000);
         return () => window.clearInterval(poll.current);
@@ -285,7 +328,9 @@ const PlaceOrder: React.FC = () => {
                 };
                 })
             });
+            rememberPlaceJobId(started.jobId);
             setJob(started);
+            void refreshHistory().catch(() => undefined);
             toast.success('Batch started', `${started.workerCount} session(s) · tracking on the right`);
         } catch (error) {
             toast.error('Place order failed', parseCommerceError(error));
@@ -303,11 +348,10 @@ const PlaceOrder: React.FC = () => {
         >
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted-foreground">
-                    Active orders — {orders.length} of 10 max · {totals.workers} parallel session{totals.workers === 1 ? '' : 's'} (cap 10)
+                    Active orders — {orders.length} (no limit) · {totals.workers} parallel session{totals.workers === 1 ? '' : 's'} (cap {PLACE_ORDER_MAX_PARALLEL_USERS} users)
                 </p>
                 <button
                     type="button"
-                    disabled={orders.length >= 10}
                     onClick={() => setOrders(prev => [...prev.map(order => ({ ...order, expanded: false })), emptyOrder(unusedCustomer(prev))])}
                     className="px-3 py-1.5 text-xs font-bold rounded-lg bg-sky-600 text-white disabled:opacity-40"
                 >
@@ -425,7 +469,7 @@ const PlaceOrder: React.FC = () => {
                                 type="button"
                                 disabled={customers.filter(item => customerCanPlace(item)).length === 0 || orderLines(orders[0] || emptyOrder()).length === 0}
                                 onClick={() => {
-                                    const ready = customers.filter(item => customerCanPlace(item)).slice(0, 10);
+                                    const ready = customers.filter(item => customerCanPlace(item));
                                     const template = orders[0] || emptyOrder();
                                     setOrders(ready.map((customer, index) => ({
                                         ...cloneOrder(template),
@@ -548,12 +592,69 @@ const PlaceOrder: React.FC = () => {
                 </div>
                 <ProgressPanel
                     job={job}
+                    history={history}
                     busy={busy}
+                    stopping={stopping}
+                    onOpen={jobId => {
+                        void openJob(jobId).catch(error => toast.error('Open run failed', parseCommerceError(error)));
+                    }}
                     onCancel={() => {
                         if (!job?.jobId) {
                             return;
                         }
-                        void cancelPlaceBatch(job.jobId).then(setJob).catch(error => toast.error('Cancel failed', parseCommerceError(error)));
+                        setStopping(true);
+                        void cancelPlaceBatch(job.jobId)
+                            .then(next => {
+                                setJob(next);
+                                toast.success('Stop requested', 'Queued orders are skipped. Playwright is closed.');
+                                return refreshHistory();
+                            })
+                            .catch(error => toast.error('Stop failed', parseCommerceError(error)))
+                            .finally(() => setStopping(false));
+                    }}
+                    onRerun={jobId => {
+                        setBusy(true);
+                        void rerunPlaceBatch(jobId)
+                            .then(started => {
+                                rememberPlaceJobId(started.jobId);
+                                setJob(started);
+                                toast.success('Rerun started', `${started.orderCount || 0} order(s) placing again`);
+                                return refreshHistory();
+                            })
+                            .catch(error => toast.error('Rerun failed', parseCommerceError(error)))
+                            .finally(() => setBusy(false));
+                    }}
+                    onDelete={jobId => {
+                        if (!window.confirm('Remove this run from place history?')) {
+                            return;
+                        }
+                        void deletePlaceBatch(jobId)
+                            .then(() => {
+                                if (job?.jobId === jobId) {
+                                    setJob(null);
+                                }
+                                return refreshHistory();
+                            })
+                            .then(rows => {
+                                if (job?.jobId === jobId && rows?.[0]) {
+                                    return openJob(rows[0].jobId);
+                                }
+                                return undefined;
+                            })
+                            .catch(error => toast.error('Delete failed', parseCommerceError(error)));
+                    }}
+                    onClear={() => {
+                        if (!window.confirm('Clear all place history? This does not cancel Hybris orders already placed.')) {
+                            return;
+                        }
+                        void clearPlaceBatches()
+                            .then(() => {
+                                setJob(null);
+                                sessionStorage.removeItem('place-order.activeJobId');
+                                toast.success('History cleared', 'Place tracking list is empty.');
+                                return refreshHistory();
+                            })
+                            .catch(error => toast.error('Clear failed', parseCommerceError(error)));
                     }}
                 />
             </div>

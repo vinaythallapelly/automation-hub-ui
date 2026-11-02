@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Cloud, KeyRound, Play, RefreshCw, Save, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Cloud, Copy, KeyRound, Play, RefreshCw, Save, Trash2, Upload } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useApp } from '../../components/AppContext';
 import { HubEnvironmentCard } from '../../api/systemApi';
@@ -13,6 +13,7 @@ import {
     sendTrexGraphql,
     TrexApiOperation,
     TrexGraphqlResult,
+    TrexParameter,
     TrexTarget,
     TrexTargetInfo,
     uploadTrexApis
@@ -74,22 +75,32 @@ function writeStoredKey(target: TrexTarget, key: string) {
     }
 }
 
-function pretty(value: string): string {
-    const trimmed = value.trim();
-    if (!trimmed) {
-        return value;
+function pretty(value: unknown): string {
+    if (value == null) {
+        return '';
+    }
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) {
+            return value;
+        }
+        try {
+            return JSON.stringify(JSON.parse(trimmed), null, 2);
+        } catch {
+            return value;
+        }
     }
     try {
-        return JSON.stringify(JSON.parse(trimmed), null, 2);
+        return JSON.stringify(value, null, 2);
     } catch {
-        return value;
+        return String(value);
     }
 }
 
-function refundFromBody(body: string): RefundFields | null {
+function lineFromBody(body: string): RefundFields | null {
     try {
-        const parsed = JSON.parse(body) as { refunds?: Record<string, unknown>[] };
-        const first = parsed?.refunds?.[0];
+        const parsed = JSON.parse(body) as { refunds?: Record<string, unknown>[]; cancellations?: Record<string, unknown>[] };
+        const first = parsed?.refunds?.[0] || parsed?.cancellations?.[0];
         if (!first) {
             return null;
         }
@@ -106,9 +117,9 @@ function refundFromBody(body: string): RefundFields | null {
     }
 }
 
-function bodyFromRefund(fields: RefundFields): string {
+function bodyFromLine(kind: 'refunds' | 'cancellations', fields: RefundFields): string {
     return JSON.stringify({
-        refunds: [{
+        [kind]: [{
             orderLineId: fields.orderLineId.trim(),
             amount: Number(fields.amount) || 0,
             quantity: Number(fields.quantity) || 1,
@@ -141,28 +152,46 @@ export const TrexUtilities: React.FC = () => {
     const [headless, setHeadless] = useState(true);
     const [apiKey, setApiKey] = useState('');
     const [apis, setApis] = useState<TrexApiOperation[]>([]);
-    const [selectedId, setSelectedId] = useState('initiate-refund');
+    const [selectedId, setSelectedId] = useState('InitiateRefundAPI');
     const [name, setName] = useState('Initiate refund');
+    const [apiFilter, setApiFilter] = useState('');
     const [query, setQuery] = useState('');
     const [body, setBody] = useState('');
     const [description, setDescription] = useState('');
+    const [slots, setSlots] = useState<TrexParameter[]>([]);
+    const [values, setValues] = useState<Record<string, string>>({});
     const [refund, setRefund] = useState<RefundFields>(EMPTY_REFUND);
     const [busy, setBusy] = useState<'key' | 'send' | 'save' | 'upload' | null>(null);
     const [result, setResult] = useState<TrexGraphqlResult | null>(null);
     const [keyOutput, setKeyOutput] = useState('');
+    const [queryOpen, setQueryOpen] = useState(false);
+    const [reqOpen, setReqOpen] = useState(true);
+    const [resOpen, setResOpen] = useState(true);
+    const [curlOpen, setCurlOpen] = useState(true);
 
     const selected = useMemo(
         () => apis.find(item => item.id === selectedId) || apis[0] || null,
         [apis, selectedId]
     );
+    const filteredApis = useMemo(() => {
+        const needle = apiFilter.trim().toLowerCase();
+        if (!needle) {
+            return apis;
+        }
+        return apis.filter(item =>
+            item.name.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle));
+    }, [apis, apiFilter]);
     const activeTarget = targets.find(item => item.id === trexTarget);
-    const isRefund = selectedId === 'initiate-refund' || query.includes('ecsIntegrationsCreateRefund');
+    const isRefund = selectedId === 'InitiateRefundAPI' || selectedId === 'initiate-refund' || query.includes('ecsIntegrationsCreateRefund');
+    const isCancel = selectedId === 'InitiateCancelAPI' || query.includes('ecsIntegrationsCreateCancellation');
 
     useEffect(() => {
         fetchTrexApis()
             .then(list => {
                 setApis(list);
-                const first = list.find(item => item.id === 'initiate-refund') || list[0];
+                const first = list.find(item => item.id === 'InitiateRefundAPI')
+                    || list.find(item => item.id === 'initiate-refund')
+                    || list[0];
                 if (first) {
                     applyOperation(first);
                 }
@@ -199,8 +228,12 @@ export const TrexUtilities: React.FC = () => {
         const nextBody = operation.body || '';
         setBody(pretty(nextBody));
         setDescription(operation.description || '');
-        setRefund(refundFromBody(nextBody) || EMPTY_REFUND);
+        setRefund(lineFromBody(nextBody) || EMPTY_REFUND);
+        const nextSlots = operation.parameters || [];
+        setSlots(nextSlots);
+        setValues(valuesFromBody(nextBody, nextSlots));
         setResult(null);
+        setQueryOpen(false);
     };
 
     const loadKey = async () => {
@@ -230,17 +263,36 @@ export const TrexUtilities: React.FC = () => {
     };
 
     const send = async () => {
-        if (!apiKey.trim()) {
-            toast.error('x-api-key missing', 'Load it from HAC first');
-            return;
-        }
         setBusy('send');
         try {
+            let key = apiKey.trim();
+            if (!key) {
+                setKeyOutput('Loading x-api-key from HAC…');
+                const loaded = await loadTrexApiKey({
+                    trexTarget,
+                    env: hubEnv,
+                    hacUrl: hacUrl.trim() || undefined,
+                    headless
+                });
+                setKeyOutput(loaded.output || loaded.error || '');
+                if (!loaded.ok || !loaded.apiKey) {
+                    toast.error('Key load failed', loaded.error || 'Empty key');
+                    return;
+                }
+                key = loaded.apiKey;
+                setApiKey(key);
+                writeStoredKey(trexTarget, key);
+            }
+            const parameters = parametersFromValues(slots, values, body);
             const response = await sendTrexGraphql({
                 trexTarget,
-                apiKey: apiKey.trim(),
+                apiKey: key,
                 query,
-                body
+                body: JSON.stringify(parameters),
+                parameters,
+                env: hubEnv,
+                hacUrl: hacUrl.trim() || undefined,
+                headless
             });
             setResult(response);
             if (response.ok) {
@@ -262,7 +314,7 @@ export const TrexUtilities: React.FC = () => {
                 id: selectedId,
                 name: name.trim() || selectedId,
                 query,
-                body,
+                body: JSON.stringify(parametersFromValues(slots, values, body)),
                 description,
                 builtIn: selected?.builtIn
             });
@@ -308,7 +360,9 @@ export const TrexUtilities: React.FC = () => {
             await deleteTrexApi(id);
             const latest = await fetchTrexApis();
             setApis(latest);
-            const next = latest.find(item => item.id === 'initiate-refund') || latest[0];
+            const next = latest.find(item => item.id === 'InitiateRefundAPI')
+                || latest.find(item => item.id === 'initiate-refund')
+                || latest[0];
             if (next) {
                 applyOperation(next);
             }
@@ -321,7 +375,16 @@ export const TrexUtilities: React.FC = () => {
     const updateRefund = (patch: Partial<RefundFields>) => {
         const next = { ...refund, ...patch };
         setRefund(next);
-        setBody(bodyFromRefund(next));
+        const json = bodyFromLine(isCancel ? 'cancellations' : 'refunds', next);
+        setBody(json);
+        const jsonSlot = slots.find(item => item.jsonBody);
+        if (jsonSlot) {
+            setValues(current => ({ ...current, [jsonSlot.name]: json }));
+        }
+    };
+
+    const updateValue = (name: string, value: string) => {
+        setValues(current => ({ ...current, [name]: value }));
     };
 
     return (
@@ -332,9 +395,9 @@ export const TrexUtilities: React.FC = () => {
                     TREX Utilities
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                    AppSync GraphQL only — TREX Dev and TREX UAT. Hub local/dev uses TREX Dev
+                    Calls TREX GraphQL directly
                     ({activeTarget?.graphqlUrl || 'https://apis-dev.ishopchangi.com/graphql'}).
-                    Hub UAT uses TREX UAT. x-api-key comes from HAC <span className="font-mono">secretsManagerService.getAppSyncApiKey()</span>.
+                    SAP HAC is used only to fetch the latest <span className="font-mono">x-api-key</span>.
                 </p>
             </div>
 
@@ -433,10 +496,16 @@ export const TrexUtilities: React.FC = () => {
                             />
                         </div>
                         <p className="text-[10px] text-muted-foreground">
-                            Upload a JSON API (`query` + optional `body`). Upload writes to automation-be immediately. Save updates the selected one.
+                            Hybris Trexapi catalog. Send posts to TREX GraphQL with x-api-key. HAC is not on the GraphQL path.
                         </p>
-                        <ul className="space-y-1">
-                            {apis.map(item => (
+                        <input
+                            value={apiFilter}
+                            onChange={e => setApiFilter(e.target.value)}
+                            placeholder="Filter APIs"
+                            className="w-full p-2 text-xs border rounded-lg"
+                        />
+                        <ul className="space-y-1 max-h-[420px] overflow-auto">
+                            {filteredApis.map(item => (
                                 <li key={item.id}>
                                     <div className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 ${selectedId === item.id ? 'border-primary bg-primary/5' : ''}`}>
                                         <button
@@ -445,7 +514,7 @@ export const TrexUtilities: React.FC = () => {
                                             className="flex-1 text-left text-xs font-semibold truncate"
                                         >
                                             {item.name}
-                                            {item.builtIn ? <span className="ml-1 text-[9px] uppercase text-muted-foreground">built-in</span> : null}
+                                            <span className="ml-1 text-[9px] font-mono text-muted-foreground">{item.id}</span>
                                         </button>
                                         {!item.builtIn && (
                                             <button
@@ -497,9 +566,10 @@ export const TrexUtilities: React.FC = () => {
                                 className="w-full p-2 text-xs border rounded-lg"
                             />
                         </label>
-                        {isRefund && (
+                        {description && <p className="text-[11px] text-muted-foreground">{description}</p>}
+                        {(isRefund || isCancel) && (
                             <div className="grid sm:grid-cols-2 gap-2">
-                                <Field label="orderLineId" value={refund.orderLineId} onChange={value => updateRefund({ orderLineId: value })} placeholder="AS2609300001-uid-3022-A-1" />
+                                <Field label="orderLineId" value={refund.orderLineId} onChange={value => updateRefund({ orderLineId: value })} placeholder="…-A-1 TREX line id" />
                                 <Field label="amount" value={refund.amount} onChange={value => updateRefund({ amount: value })} />
                                 <Field label="quantity" value={refund.quantity} onChange={value => updateRefund({ quantity: value })} />
                                 <Field label="shippingAmount" value={refund.shippingAmount} onChange={value => updateRefund({ shippingAmount: value })} />
@@ -510,58 +580,219 @@ export const TrexUtilities: React.FC = () => {
                         {isRefund && (
                             <p className="flex items-start gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-2">
                                 <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                                TREX looks up the line by orderLineId only — use the TREX id ending in -A-1, not the Hybris order code. Mutation has no orderId field.
+                                TREX looks up the line by orderLineId only — use the TREX id ending in -A-1, not the Hybris order code.
                             </p>
                         )}
-                        <label className="block space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-muted-foreground">Query (`%s` is replaced with the JSON body, same as Hybris)</span>
+                        {!(isRefund || isCancel) && (
+                            <div className="grid sm:grid-cols-2 gap-2">
+                                {slots.filter(slot => !slot.jsonBody).map(slot => (
+                                    <Field
+                                        key={slot.name}
+                                        label={slot.name}
+                                        value={values[slot.name] || ''}
+                                        onChange={value => updateValue(slot.name, value)}
+                                    />
+                                ))}
+                                {slots.filter(slot => slot.jsonBody).map(slot => (
+                                    <label key={slot.name} className="block space-y-1 sm:col-span-2">
+                                        <span className="text-[10px] font-bold uppercase text-muted-foreground">{slot.name} JSON</span>
+                                        <textarea
+                                            value={values[slot.name] || ''}
+                                            onChange={e => updateValue(slot.name, e.target.value)}
+                                            rows={8}
+                                            className="w-full p-2 text-[11px] border rounded-lg font-mono"
+                                        />
+                                    </label>
+                                ))}
+                                {slots.length === 0 && (
+                                    <p className="text-[11px] text-muted-foreground sm:col-span-2">This query has no parameters.</p>
+                                )}
+                            </div>
+                        )}
+                        <details open={queryOpen} onToggle={event => setQueryOpen((event.target as HTMLDetailsElement).open)} className="border rounded-lg px-3 py-2">
+                            <summary className="text-[11px] font-bold cursor-pointer">Hybris query template</summary>
                             <textarea
                                 value={query}
                                 onChange={e => setQuery(e.target.value)}
-                                rows={5}
-                                className="w-full p-2 text-[11px] border rounded-lg font-mono"
+                                rows={6}
+                                className="mt-2 w-full p-2 text-[11px] border rounded-lg font-mono"
                             />
-                        </label>
-                        <label className="block space-y-1">
-                            <span className="text-[10px] font-bold uppercase text-muted-foreground">Body JSON</span>
-                            <textarea
-                                value={body}
-                                onChange={e => {
-                                    setBody(e.target.value);
-                                    const parsed = refundFromBody(e.target.value);
-                                    if (parsed) {
-                                        setRefund(parsed);
-                                    }
-                                }}
-                                rows={10}
-                                className="w-full p-2 text-[11px] border rounded-lg font-mono"
-                            />
-                        </label>
+                        </details>
                     </section>
 
-                    <section className="border rounded-xl bg-card p-4 space-y-2">
-                        <h3 className="text-sm font-bold">Response</h3>
+                    <section className="border rounded-xl bg-card overflow-hidden">
+                        <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 className="text-sm font-bold">Request / response</h3>
+                                {result ? (
+                                    <p className="text-[11px] font-mono text-muted-foreground">
+                                        {result.method || 'POST'} {result.status} · {result.url} · {result.ok ? 'ok' : 'failed'}
+                                    </p>
+                                ) : (
+                                    <p className="text-[11px] text-muted-foreground">Fill parameters, then Send. The hub builds the GraphQL body.</p>
+                                )}
+                            </div>
+                            {result?.curl && (
+                                <button
+                                    type="button"
+                                    onClick={() => copyText('cURL', result.curl || '')}
+                                    className="px-3 py-1.5 border text-[11px] font-bold rounded-lg inline-flex items-center gap-1"
+                                >
+                                    <Copy className="w-3 h-3" /> Copy cURL
+                                </button>
+                            )}
+                        </div>
                         {keyOutput && !result && (
-                            <pre className="text-[11px] font-mono whitespace-pre-wrap break-all bg-muted/40 rounded-lg p-3 max-h-48 overflow-auto">{keyOutput}</pre>
+                            <pre className="mx-4 my-3 text-[11px] font-mono whitespace-pre-wrap break-all bg-muted/40 rounded-lg p-3 max-h-32 overflow-auto">{keyOutput}</pre>
                         )}
+                        {result?.error && <p className="px-4 py-2 text-xs text-rose-600">{result.error}</p>}
                         {result ? (
-                            <>
-                                <p className="text-[11px] font-mono text-muted-foreground">
-                                    HTTP {result.status} · {result.url} · {result.ok ? 'ok' : 'failed'}
-                                </p>
-                                <pre className="text-[11px] font-mono whitespace-pre-wrap break-all bg-muted/40 rounded-lg p-3 max-h-[420px] overflow-auto">
-                                    {pretty(result.responseBody || result.error || '')}
-                                </pre>
-                            </>
-                        ) : (
-                            <p className="text-xs text-muted-foreground">Load the AppSync key, fill orderLineId, then Send.</p>
-                        )}
+                            <div className="divide-y">
+                                <JsonBlock
+                                    title="Request"
+                                    text={requestDump(result)}
+                                    open={reqOpen}
+                                    onToggle={() => setReqOpen(value => !value)}
+                                />
+                                <JsonBlock
+                                    title="Response"
+                                    text={pretty(result.responseBody || '')}
+                                    open={resOpen}
+                                    onToggle={() => setResOpen(value => !value)}
+                                />
+                                <JsonBlock
+                                    title="cURL (Postman)"
+                                    text={result.curl || ''}
+                                    open={curlOpen}
+                                    onToggle={() => setCurlOpen(value => !value)}
+                                />
+                            </div>
+                        ) : null}
                     </section>
                 </div>
             </div>
         </div>
     );
 };
+
+function copyText(label: string, value: string) {
+    if (!value) {
+        toast.error('Nothing to copy', label);
+        return;
+    }
+    void navigator.clipboard.writeText(value);
+    toast.success('Copied', label);
+}
+
+function valuesFromBody(body: string, slots: TrexParameter[]): Record<string, string> {
+    const values: Record<string, string> = {};
+    let parsed: Record<string, unknown> | null = null;
+    try {
+        parsed = body.trim() ? JSON.parse(body) as Record<string, unknown> : {};
+    } catch {
+        parsed = null;
+    }
+    for (const slot of slots) {
+        if (slot.jsonBody) {
+            values[slot.name] = pretty(body);
+        } else if (parsed && parsed[slot.name] != null) {
+            values[slot.name] = String(parsed[slot.name]);
+        } else {
+            values[slot.name] = '';
+        }
+    }
+    return values;
+}
+
+function parametersFromValues(slots: TrexParameter[], values: Record<string, string>, fallbackBody: string): Record<string, unknown> {
+    if (slots.length === 0) {
+        try {
+            return fallbackBody.trim() ? JSON.parse(fallbackBody) as Record<string, unknown> : {};
+        } catch {
+            return {};
+        }
+    }
+    const jsonSlot = slots.find(slot => slot.jsonBody);
+    if (jsonSlot && slots.every(slot => slot.jsonBody)) {
+        try {
+            const parsed = JSON.parse(values[jsonSlot.name] || fallbackBody || '{}') as unknown;
+            return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                ? parsed as Record<string, unknown>
+                : { value: parsed };
+        } catch {
+            throw new Error(`${jsonSlot.name} must be JSON`);
+        }
+    }
+    const parameters: Record<string, unknown> = {};
+    for (const slot of slots) {
+        const raw = values[slot.name] ?? '';
+        if (slot.jsonBody) {
+            parameters[slot.name] = JSON.parse(raw || '{}');
+            continue;
+        }
+        if (slot.name === 'page' || slot.name === 'pageSize') {
+            parameters[slot.name] = Number(raw) || 0;
+            continue;
+        }
+        parameters[slot.name] = raw;
+    }
+    return parameters;
+}
+
+function requestDump(result: TrexGraphqlResult): string {
+    return pretty({
+        method: result.method || 'POST',
+        url: result.url,
+        headers: result.requestHeaders || {},
+        body: tryParse(result.requestBody)
+    });
+}
+
+function tryParse(value?: string) {
+    if (!value) {
+        return '';
+    }
+    try {
+        return JSON.parse(value);
+    } catch {
+        return value;
+    }
+}
+
+function JsonBlock({
+    title,
+    text,
+    open,
+    onToggle
+}: {
+    title: string;
+    text: string;
+    open: boolean;
+    onToggle: () => void;
+}) {
+    return (
+        <div>
+            <div className="flex items-center justify-between gap-2 px-4 py-2">
+                <button type="button" onClick={onToggle} className="inline-flex items-center gap-1 text-xs font-bold">
+                    {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                    {title}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => copyText(title, text)}
+                    className="px-2 py-1 border text-[11px] font-bold rounded-lg inline-flex items-center gap-1"
+                >
+                    <Copy className="w-3 h-3" /> Copy
+                </button>
+            </div>
+            {open ? (
+                <pre className="px-4 pb-3 text-[11px] font-mono whitespace-pre-wrap break-all max-h-[360px] overflow-auto">{text || '—'}</pre>
+            ) : (
+                <p className="px-4 pb-3 text-[11px] text-muted-foreground font-mono truncate">{text.replace(/\s+/g, ' ').slice(0, 140) || '—'}</p>
+            )}
+        </div>
+    );
+}
 
 function Field({
     label,

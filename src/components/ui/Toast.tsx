@@ -36,10 +36,10 @@ export const ToastContainer: React.FC = () => {
     const handleNewToast = (msg: ToastMessage) => {
       setToasts(prev => [...prev, msg]);
       
-      // Auto dismiss after 4 seconds
+      // Auto dismiss after 3.5s (0.5s shorter than the previous 4s, including cart-switch tooltips).
       setTimeout(() => {
         setToasts(prev => prev.filter(t => t.id !== msg.id));
-      }, 4000);
+      }, 3500);
     };
 
     toastListeners.push(handleNewToast);

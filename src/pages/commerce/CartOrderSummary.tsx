@@ -121,7 +121,7 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
     return (
         <aside className="border rounded-xl bg-card p-4 space-y-3 lg:sticky lg:top-4">
             <h3 className="text-sm font-bold">Order Summary</h3>
-            <SummaryRow label={`Subtotal (${items} item${items === 1 ? '' : 's'})`} value={money(cart?.subTotal || cart?.totalPrice)} />
+            <SummaryRow label={`Subtotal (${items} Item(s))`} value={money(cart?.subTotal || cart?.totalPrice)} />
             {allowPromo && vouchers.length === 0 && (
                 <div className="flex gap-2">
                     <input
@@ -181,9 +181,15 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
                 <p className="text-[11px] text-violet-700">{earnedLabel} +{earned}</p>
             )}
             {checkoutHref && (
-                <Link to={checkoutHref} className="block text-center px-3 py-2 bg-primary text-primary-foreground text-xs font-bold rounded-lg">
-                    Secure checkout
-                </Link>
+                items > 0 ? (
+                    <Link to={checkoutHref} className="block text-center px-3 py-2 bg-primary text-primary-foreground text-xs font-bold rounded-lg">
+                        Secure checkout
+                    </Link>
+                ) : (
+                    <button type="button" disabled className="block w-full text-center px-3 py-2 bg-primary text-primary-foreground text-xs font-bold rounded-lg opacity-40">
+                        Secure checkout
+                    </button>
+                )
             )}
         </aside>
     );

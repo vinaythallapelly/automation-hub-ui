@@ -21,6 +21,7 @@ import { CommerceLogin } from './pages/commerce/CommerceLogin';
 import { CommerceSearch } from './pages/commerce/CommerceSearch';
 import { CommercePdp } from './pages/commerce/CommercePdp';
 import { CommerceCart } from './pages/commerce/CommerceCart';
+import { CommerceShopTogether } from './pages/commerce/CommerceShopTogether';
 import { CommerceCheckout1 } from './pages/commerce/CommerceCheckout1';
 import { CommerceCheckout2 } from './pages/commerce/CommerceCheckout2';
 import { CommerceCheckout3 } from './pages/commerce/CommerceCheckout3';
@@ -127,6 +128,10 @@ const router = createBrowserRouter([
       {
         path: 'commerce/cart',
         element: <CommerceCart />
+      },
+      {
+        path: 'commerce/shoptogether',
+        element: <CommerceShopTogether />
       },
       {
         path: 'commerce/checkout/1',

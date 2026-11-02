@@ -1,5 +1,8 @@
 import { CheckoutType, CHECKOUT_TYPES, NON_TRAVELLER_POINTS, TRAVELLER_POINTS } from '../../api/commerceApi';
 
+/** Distinct CIAM users that may run Playwright at the same time. Extra users wait. */
+export const PLACE_ORDER_MAX_PARALLEL_USERS = 20;
+
 export type ShopperFamily = 'tr' | 'nt';
 
 export function shopperFamily(type: CheckoutType | string | undefined): ShopperFamily {

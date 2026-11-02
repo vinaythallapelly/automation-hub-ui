@@ -12,8 +12,10 @@ import {
     ShopperMode,
     asFacets,
     asProducts,
+    cartSwitchMessage,
     commerceSearch,
     defaultSearchQuery,
+    ensureCartForMode,
     loadOccFields,
     loadShopperMode,
     parseCommerceError,
@@ -83,7 +85,7 @@ function ProductCard({ product, onOpen }: { product: ProductHit; onOpen: (code: 
 
 export const CommerceSearch: React.FC = () => {
     const hook = useCommerceSession();
-    const { session } = hook;
+    const { session, setSession } = hook;
     const navigate = useNavigate();
     const [mode, setMode] = useState<ShopperMode>(loadShopperMode);
     const [term, setTerm] = useState('');
@@ -158,6 +160,14 @@ export const CommerceSearch: React.FC = () => {
         setMode(next);
         setTerm('');
         setRawQuery('');
+        if (session) {
+            void ensureCartForMode(session, next)
+                .then(bound => {
+                    setSession(bound.session);
+                    toast.info('Shopping cart switched', cartSwitchMessage(next));
+                })
+                .catch(error => toast.error('Switch cart failed', parseCommerceError(error)));
+        }
     };
 
     const openPdp = (code: string) => {
@@ -168,7 +178,7 @@ export const CommerceSearch: React.FC = () => {
     return (
         <CommerceFrame hook={hook} title="Search" subtitle="OCC products/search. Filters and collection methods come from the search facet response." requireLogin={false}>
             <div className="space-y-4">
-                <ShopperModeToggle value={mode} onChange={switchMode} />
+                <ShopperModeToggle value={mode} onChange={next => { if (next !== 'shopTogether') switchMode(next); }} />
 
                 <div className="border rounded-xl bg-card p-4 space-y-3">
                     <div className="flex gap-2">

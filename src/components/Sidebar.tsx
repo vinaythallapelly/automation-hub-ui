@@ -44,6 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
         { label: 'Search', path: '/commerce/search', icon: Search },
         { label: 'PDP', path: '/commerce/pdp', icon: Package },
         { label: 'Cart', path: '/commerce/cart', icon: ShoppingCart },
+        { label: 'ShopTogether', path: '/commerce/shoptogether', icon: Users2 },
         { label: 'Checkout 1', path: '/commerce/checkout/1', icon: MapPin },
         { label: 'Checkout 2', path: '/commerce/checkout/2', icon: Save },
         { label: 'Checkout 3', path: '/commerce/checkout/3', icon: CreditCard },

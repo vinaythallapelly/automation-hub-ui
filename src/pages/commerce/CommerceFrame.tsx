@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useCommerceSession, TokenPasteFields } from './CommerceSessionBar';
-import { ciamUidOf, isCiamLoggedIn, OCC_FIELDS, OccFields, saveShopperMode, ShopperMode } from '../../api/commerceApi';
+import { CartView, ciamUidOf, isCiamLoggedIn, OCC_FIELDS, OccFields, saveCartView, saveShopperMode, ShopperMode } from '../../api/commerceApi';
 import { toast } from '../../components/ui/Toast';
 import { HUB_FIELDS_CHANGED_EVENT, HUB_LANG_CHANGED_EVENT, channelOfSession, loadOccFields, persistOccFields, readHubCommerceLang } from '../../lib/hubEnv';
 
@@ -183,24 +183,36 @@ export const OccFieldsSelect: React.FC<{
 );
 
 export const ShopperModeToggle: React.FC<{
-    value: ShopperMode;
-    onChange: (mode: ShopperMode) => void;
-}> = ({ value, onChange }) => (
+    value: CartView;
+    onChange: (mode: CartView) => void;
+    counts?: Partial<Record<CartView, number>>;
+    includeShopTogether?: boolean;
+}> = ({ value, onChange, counts, includeShopTogether = false }) => (
     <div className="flex flex-wrap gap-2">
-        {(['traveller', 'nonTraveller'] as const).map(mode => (
-            <button
-                key={mode}
-                type="button"
-                onClick={() => {
-                    saveShopperMode(mode);
-                    onChange(mode);
-                }}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${
-                    value === mode ? 'bg-primary text-primary-foreground border-primary' : 'bg-card'
-                }`}
-            >
-                {mode === 'traveller' ? 'Traveller' : 'Non-traveller'}
-            </button>
-        ))}
+        {([
+            ['traveller', 'Traveller'],
+            ['nonTraveller', 'Non-traveller'],
+            ...(includeShopTogether ? [['shopTogether', 'ShopTogether'] as const] : [])
+        ] as Array<[CartView, string]>).map(([mode, label]) => {
+            const count = counts?.[mode];
+            return (
+                <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                        saveCartView(mode);
+                        if (mode !== 'shopTogether') {
+                            saveShopperMode(mode);
+                        }
+                        onChange(mode);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${
+                        value === mode ? 'bg-primary text-primary-foreground border-primary' : 'bg-card'
+                    }`}
+                >
+                    {count == null ? label : `${label} (${count})`}
+                </button>
+            );
+        })}
     </div>
 );

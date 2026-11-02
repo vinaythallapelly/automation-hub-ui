@@ -18,6 +18,7 @@ import {
     asAddresses,
     asCart,
     asCartGroups,
+    cartBagCount,
     asCollectionDetails,
     asText,
     asEntries,
@@ -288,7 +289,7 @@ export const CommerceCheckout1: React.FC = () => {
     const showLandside = loaded && needsLandside(types);
     const groups = asCartGroups(cart);
     const entries = asEntries(cart);
-    const itemCount = Number(cart?.totalItems || cart?.totalUnitCount || entries.length || 0);
+    const itemCount = cartBagCount(cart);
     const landsideGroup = groups.find(group => group.checkoutType === 'LANDSIDE');
     const homeGroups = groups.filter(group => (group.checkoutType || '').startsWith('HOMEDELIVERY'));
     const warnings = Array.isArray(cart?.warningMessages) ? cart.warningMessages as string[] : [];

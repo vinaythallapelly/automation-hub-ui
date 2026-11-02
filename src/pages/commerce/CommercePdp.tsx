@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Minus, Plus } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
@@ -11,29 +11,46 @@ import {
     COMMERCE_PRODUCT_KEY,
     CheckoutType,
     ProductHit,
+    ShopTogetherContext,
     asProduct,
     cartIdFrom,
+    cartSwitchMessage,
+    ensureCartForMode,
     ensureCommerceCart,
     isCartNotFoundError,
     channelPrice,
     channelsForMode,
     collectVariantLeaves,
     commerceAddEntry,
+    commerceAddShopTogetherEntry,
     commerceProduct,
     defaultCheckoutType,
-    preferredCheckoutType,
+    isCiamLoggedIn,
     loadOccFields,
     loadShopperMode,
+    loadShopTogetherContext,
     money,
     offersForMode,
     parseCommerceError,
+    preferredCheckoutType,
     productGallery,
     productRanking,
     remainingStock,
-    sgdMoney
+    saveCartView,
+    sgdMoney,
+    TRAVELLER_POINTS
 } from '../../api/commerceApi';
 import { HUB_FIELDS_CHANGED_EVENT, HUB_LANG_CHANGED_EVENT } from '../../lib/hubEnv';
 import { RankingPill } from './ProductRankMarks';
+
+function shopTogetherAvailability(point?: string): string {
+    if (!point) {
+        return 'Traveller';
+    }
+    const traveller = (TRAVELLER_POINTS as readonly string[]).includes(point);
+    const label = CHECKOUT_LABELS[point as CheckoutType] || point;
+    return `${traveller ? 'Traveller' : 'Non-traveller'}, ${label}`;
+}
 
 function percentOff(price?: { value?: number }, origin?: { value?: number }): number | null {
     if (typeof price?.value !== 'number' || typeof origin?.value !== 'number' || origin.value <= 0) {
@@ -72,6 +89,7 @@ export const CommercePdp: React.FC = () => {
     const [offerCode, setOfferCode] = useState('');
     const [qty, setQty] = useState(1);
     const [imageIndex, setImageIndex] = useState(0);
+    const [weShop, setWeShop] = useState<ShopTogetherContext | null>(null);
 
     useEffect(() => {
         if (!session || !code) {
@@ -98,11 +116,36 @@ export const CommercePdp: React.FC = () => {
         return () => { cancelled = true; };
     }, [session?.token, code, fields, langTick]);
 
+    useEffect(() => {
+        if (!session || !isCiamLoggedIn(session)) {
+            setWeShop(null);
+            return;
+        }
+        let cancelled = false;
+        void loadShopTogetherContext(session)
+            .then(context => {
+                if (!cancelled) {
+                    setWeShop(context);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setWeShop(null);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [session?.token, session?.userId]);
+
     const leaves = collectVariantLeaves(product);
     const variant = leaves.find(leaf => leaf.code === variantCode) || leaves[0];
     const modeOffers = offersForMode(variant?.offers || [], mode);
     const types = channelsForMode(modeOffers, mode);
     const selectedType = types.includes(checkoutType) ? checkoutType : preferredCheckoutType(types, mode);
+    const weShopPoint = (weShop?.collectionPoint || weShop?.checkoutType) as CheckoutType | undefined;
+    const showWeShopBanner = Boolean(weShop?.hasList && weShop.enabled);
+    const addToWeShop = Boolean(showWeShopBanner && weShopPoint && selectedType === weShopPoint);
     const typedOffers = modeOffers.filter(offer => {
         const channels = (offer.channelPrices || []).map(channel => channel.channelCode);
         return Boolean(selectedType) && channels.includes(selectedType);
@@ -151,7 +194,7 @@ export const CommercePdp: React.FC = () => {
         }
         setBusy(true);
         try {
-            let current = (await ensureCommerceCart(session)).session;
+            let current = (await ensureCartForMode(session, mode)).session;
             setSession(current);
             try {
                 const added = await commerceAddEntry(current, offer.code, qty, selectedType);
@@ -182,13 +225,51 @@ export const CommercePdp: React.FC = () => {
         }
     };
 
+    const addToWeShopCart = async () => {
+        if (!session || !offer || !selectedType) {
+            return;
+        }
+        if (!inStock) {
+            toast.error('Out of stock', offer.shopName || offer.code);
+            return;
+        }
+        setBusy(true);
+        try {
+            await commerceAddShopTogetherEntry(
+                session,
+                offer.code,
+                qty,
+                selectedType,
+                weShop?.shopper ? 'shopper' : 'buyer'
+            );
+            toast.success('Added to ShopTogether cart', `${offer.code} × ${qty} / ${selectedType}`);
+            saveCartView('shopTogether');
+            navigate('/commerce/cart');
+        } catch (error) {
+            toast.error('ShopTogether add failed', parseCommerceError(error));
+        } finally {
+            setBusy(false);
+        }
+    };
+
     return (
         <CommerceFrame hook={hook} title="PDP" subtitle="GET .../products/{code}. Collection points follow Traveller / Non-traveller. Add uses offer code + checkoutType." requireLogin={false}>
             <div className="space-y-4">
                 <ShopperModeToggle value={mode} onChange={next => {
+                    if (next === 'shopTogether') {
+                        return;
+                    }
                     setMode(next);
                     setCheckoutType(defaultCheckoutType(next));
                     setQty(1);
+                    if (session) {
+                        void ensureCartForMode(session, next)
+                            .then(bound => {
+                                setSession(bound.session);
+                                toast.info('Shopping cart switched', cartSwitchMessage(next));
+                            })
+                            .catch(error => toast.error('Switch cart failed', parseCommerceError(error)));
+                    }
                 }} />
                 {!code && <p className="text-xs text-muted-foreground">Open a product from Search first.</p>}
                 {busy && !product && <p className="text-xs text-muted-foreground">Loading product…</p>}
@@ -293,6 +374,14 @@ export const CommercePdp: React.FC = () => {
                                     {selectedType && CHECKOUT_HINTS[selectedType] && (
                                         <p className="text-[11px] text-muted-foreground">{CHECKOUT_HINTS[selectedType]}</p>
                                     )}
+                                    {showWeShopBanner && (
+                                        <div className="rounded-lg border border-rose-100 bg-rose-50 px-3 py-2">
+                                            <p className="text-xs font-semibold text-rose-800">Available for ShopTogether</p>
+                                            <p className="text-[11px] text-rose-700">
+                                                {shopTogetherAvailability(weShopPoint)}
+                                            </p>
+                                        </div>
+                                    )}
                                 </div>
 
                                 {typedOffers.length > 1 && (
@@ -352,15 +441,39 @@ export const CommercePdp: React.FC = () => {
                                             <Plus className="w-3.5 h-3.5" />
                                         </button>
                                     </div>
-                                    <button
-                                        type="button"
-                                        disabled={busy || !offer || !selectedType || !inStock}
-                                        onClick={() => void add()}
-                                        className="px-5 py-2 bg-primary text-primary-foreground text-sm font-bold rounded-lg disabled:opacity-50"
-                                    >
-                                        {inStock ? 'Add to bag' : 'Out of stock'}
-                                    </button>
+                                    {addToWeShop ? (
+                                        <div className="flex-1 min-w-[220px] space-y-2">
+                                            {weShop?.deadlineLabel && (
+                                                <p className="text-[11px] text-muted-foreground">
+                                                    Add items by {weShop.deadlineLabel}
+                                                </p>
+                                            )}
+                                            <button
+                                                type="button"
+                                                disabled={busy || !offer || !selectedType || !inStock}
+                                                onClick={() => void addToWeShopCart()}
+                                                className="w-full px-5 py-2.5 bg-rose-600 text-white text-sm font-bold rounded-full disabled:opacity-50"
+                                            >
+                                                {inStock ? 'ADD TO SHOPTOGETHER CART' : 'Out of stock'}
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            disabled={busy || !offer || !selectedType || !inStock}
+                                            onClick={() => void add()}
+                                            className="px-5 py-2 bg-primary text-primary-foreground text-sm font-bold rounded-lg disabled:opacity-50"
+                                        >
+                                            {inStock ? 'Add to bag' : 'Out of stock'}
+                                        </button>
+                                    )}
                                 </div>
+                                {isCiamLoggedIn(session) && weShop && !weShop.hasList && weShop.enabled && (
+                                    <p className="text-[11px] text-muted-foreground">
+                                        No ShopTogether list yet.{' '}
+                                        <Link to="/commerce/shoptogether" className="text-rose-600 font-semibold">Create New List</Link>
+                                    </p>
+                                )}
 
                                 {offer?.shopName && (
                                     <p className="text-xs text-muted-foreground">

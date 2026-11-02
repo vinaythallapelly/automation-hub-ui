@@ -304,7 +304,7 @@ export const BcrsTallyLab: React.FC = () => {
                 <section className="border rounded-xl bg-card p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-bold">1. Cart — is BCRS populated?</h3>
-                        <ShopperModeToggle value={mode} onChange={setMode} />
+                        <ShopperModeToggle value={mode} onChange={next => { if (next !== 'shopTogether') setMode(next); }} />
                     </div>
                     <div className="flex flex-wrap gap-2">
                         <input

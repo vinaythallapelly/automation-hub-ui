@@ -14,6 +14,11 @@ export type TrexTargetsPayload = {
     targets: TrexTargetInfo[];
 };
 
+export type TrexParameter = {
+    name: string;
+    jsonBody?: boolean;
+};
+
 export type TrexApiOperation = {
     id: string;
     name: string;
@@ -21,6 +26,7 @@ export type TrexApiOperation = {
     body: string;
     description?: string;
     builtIn?: boolean;
+    parameters?: TrexParameter[];
 };
 
 export type TrexKeyPayload = {
@@ -45,15 +51,22 @@ export type TrexGraphqlPayload = {
     trexTarget: TrexTarget;
     apiKey: string;
     query: string;
-    body: string;
+    body?: string;
+    parameters?: Record<string, unknown>;
+    env?: string;
+    hacUrl?: string;
+    headless?: boolean;
 };
 
 export type TrexGraphqlResult = {
     ok: boolean;
     trexTarget: TrexTarget;
+    method?: string;
     url: string;
     status: number;
+    requestHeaders?: Record<string, string>;
     requestBody?: string;
+    curl?: string;
     responseBody?: string;
     error?: string;
 };

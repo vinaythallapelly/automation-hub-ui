@@ -48,17 +48,55 @@ export type PlaceBatchStatus = {
     screenshots?: string[];
 };
 
+export type PlaceBatchSummary = {
+    jobId: string;
+    status: string;
+    env?: string;
+    orderCount?: number;
+    workerCount?: number;
+    completed?: number;
+    failed?: number;
+    startedAt?: string;
+    finishedAt?: string;
+    message?: string;
+    emails?: string[];
+    orderCodes?: string[];
+    canRerun?: boolean;
+};
+
+const ACTIVE_JOB_KEY = 'place-order.activeJobId';
+
+export const rememberedPlaceJobId = () => sessionStorage.getItem(ACTIVE_JOB_KEY) || '';
+
+export const rememberPlaceJobId = (jobId: string) => {
+    if (jobId) {
+        sessionStorage.setItem(ACTIVE_JOB_KEY, jobId);
+    }
+};
+
 export const startPlaceBatch = (body: Record<string, unknown>) =>
     hubJson<PlaceBatchStatus>('/api/commerce/place-batch', {
         method: 'POST',
         body: JSON.stringify(body)
     });
 
+export const listPlaceBatches = () =>
+    hubJson<PlaceBatchSummary[]>('/api/commerce/place-batch');
+
 export const getPlaceBatch = (jobId: string) =>
     hubJson<PlaceBatchStatus>(`/api/commerce/place-batch/${jobId}`);
 
 export const cancelPlaceBatch = (jobId: string) =>
-    hubJson<PlaceBatchStatus>(`/api/commerce/place-batch/${jobId}/cancel`, { method: 'PUT' });
+    hubJson<PlaceBatchStatus>(`/api/commerce/place-batch/${jobId}/cancel`, { method: 'POST' });
+
+export const rerunPlaceBatch = (jobId: string) =>
+    hubJson<PlaceBatchStatus>(`/api/commerce/place-batch/${jobId}/rerun`, { method: 'POST' });
+
+export const deletePlaceBatch = (jobId: string) =>
+    hubJson<{ status: string; jobId?: string }>(`/api/commerce/place-batch/${jobId}`, { method: 'DELETE' });
+
+export const clearPlaceBatches = () =>
+    hubJson<{ status: string; removed?: number }>('/api/commerce/place-batch', { method: 'DELETE' });
 
 export type PlaceSavedUser = {
     email: string;

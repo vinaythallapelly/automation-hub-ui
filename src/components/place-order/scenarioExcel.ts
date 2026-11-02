@@ -369,10 +369,6 @@ export function rowsToImport(fileName: string, rows: SheetRow[], existingCustome
         const orderKey = `${scenario.toLowerCase()}|${email.toLowerCase()}`;
         let order = orderMap.get(orderKey);
         if (!order) {
-            if (orderMap.size >= 10) {
-                warnings.push(`Skipped ${scenario} — max 10 order blocks.`);
-                return;
-            }
             order = {
                 ...emptyOrder(),
                 expanded: orderMap.size === 0,
@@ -380,7 +376,7 @@ export function rowsToImport(fileName: string, rows: SheetRow[], existingCustome
                 email,
                 password: isPlaceholderPassword(password) ? '' : password,
                 accessToken,
-                copies: Math.max(1, Math.min(10, intValue(row, 'copies', 1))),
+                copies: Math.max(1, intValue(row, 'copies', 1)),
                 paymentType: parsePayment(cell(row, 'payment', 'paymenttype'), 'ATOME'),
                 fallbackPaymentType: parsePayment(cell(row, 'fallback', 'fallbackpaymenttype'), 'creditcard'),
                 voucherCodes: cell(row, 'vouchercodes', 'vouchers', 'voucher'),
