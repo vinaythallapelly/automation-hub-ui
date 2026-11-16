@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { 
-  Bell, Sun, Moon, Database, ChevronDown, Check, User, LogOut, ShieldAlert, CheckCircle, Info, AlertTriangle
+  Bell, Sun, Moon, Database, ChevronDown, Check, User, LogOut, ShieldAlert, CheckCircle, Info, AlertTriangle, Plus
 } from 'lucide-react';
 import { useApp } from './AppContext';
 import { base44, Notification } from '../lib/base44';
@@ -24,6 +24,7 @@ export const Header: React.FC = () => {
   } = useApp();
   
   const location = useLocation();
+  const navigate = useNavigate();
   const [envOpen, setEnvOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -215,6 +216,17 @@ export const Header: React.FC = () => {
                   {activeEnv?.id === env.id && <Check className="w-3.5 h-3.5 text-primary flex-shrink-0" />}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setEnvOpen(false);
+                  navigate('/system/environments');
+                }}
+                className="flex items-center gap-2 w-full px-3 py-2 text-left border-t mt-1 hover:bg-accent text-primary font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Create environment
+              </button>
             </div>
           )}
         </div>

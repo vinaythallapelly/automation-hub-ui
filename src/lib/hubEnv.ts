@@ -52,16 +52,17 @@ export function readHubCommerceEnv(): string {
     } catch {
         /* ignore */
     }
-    return 'local';
+    return 'sit';
 }
 
 export function occEnvForCiam(raw?: string | null): string {
-    return canonicalCommerceEnv(raw) || readHubCommerceEnv() || 'local';
+    return canonicalCommerceEnv(raw) || readHubCommerceEnv() || 'sit';
 }
 
 export function isLocalHybrisUnreachable(error: string): boolean {
     const lower = error.toLowerCase();
     return lower.includes('localhost:9002')
+        || lower.includes('occ path not found')
         || lower.includes('connection refused')
         || lower.includes('connect timed out')
         || lower.includes('http connect timed out')
@@ -103,6 +104,15 @@ export function channelFromClientId(clientId?: string | null): CommerceChannel {
         return 'wechat';
     }
     return 'isc';
+}
+
+export function looksLikeJwt(token?: string | null): boolean {
+    const raw = String(token || '').replace(/^Bearer\s+/i, '').trim();
+    if (raw.length < 20) {
+        return false;
+    }
+    const parts = raw.split('.');
+    return parts.length === 3 && parts.every(part => part.length > 0);
 }
 
 export function jwtClientId(token?: string | null): string {

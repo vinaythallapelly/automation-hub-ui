@@ -4,7 +4,7 @@ import {
     Ban, LayoutDashboard, PlaySquare, History, Calendar, MonitorPlay, 
   ShoppingCart, LogIn, Search, Package, MapPin, Save, CreditCard, Receipt, Workflow, RotateCcw,
   Mail, Files, Cloud, FlaskConical,
-  FolderGit2, Activity, ShieldAlert,
+  FolderGit2, Activity, ShieldAlert, Tag, ClipboardList,
   Image, Video, FileJson, FileText, FileSpreadsheet,
   Network, Users2, ToggleLeft, Settings2, ShieldCheck, ClipboardCheck, Table2,
   ChevronLeft, ChevronRight, ChevronDown, CpuIcon
@@ -41,14 +41,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
       title: 'Commerce Operations',
       items: [
         { label: 'Login', path: '/commerce/login', icon: LogIn },
+        { label: 'ShopTogether', path: '/commerce/shoptogether', icon: Users2 },
         { label: 'Search', path: '/commerce/search', icon: Search },
+        { label: 'Deals', path: '/commerce/deals', icon: Tag },
         { label: 'PDP', path: '/commerce/pdp', icon: Package },
         { label: 'Cart', path: '/commerce/cart', icon: ShoppingCart },
-        { label: 'ShopTogether', path: '/commerce/shoptogether', icon: Users2 },
         { label: 'Checkout 1', path: '/commerce/checkout/1', icon: MapPin },
         { label: 'Checkout 2', path: '/commerce/checkout/2', icon: Save },
         { label: 'Checkout 3', path: '/commerce/checkout/3', icon: CreditCard },
-        { label: 'Orders', path: '/orders', icon: Receipt },
+        { label: 'Active orders', path: '/orders', icon: Receipt },
+        { label: 'Orders', path: '/orders/history', icon: ClipboardList },
         { label: 'Rewards inspector', path: '/commerce/rewards', icon: ShieldCheck },
         { label: 'BCRS tally', path: '/commerce/bcrs-tally', icon: ClipboardCheck }
       ]
@@ -201,7 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
                       <NavLink
                         key={item.path}
                         to={item.path}
-                        end={item.path === '/' || item.path === '/orders' || item.path === '/cancel'}
+                        end={item.path === '/' || item.path === '/orders' || item.path === '/orders/history' || item.path === '/cancel'}
                         className={({ isActive }) => 
                           `flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-all ${
                             isActive 

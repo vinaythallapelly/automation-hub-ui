@@ -38,8 +38,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setActiveEnvState(found);
         persistHubEnv(canonicalCommerceEnv(found.slug) || found.slug || found.id);
       } else if (list.length > 0) {
-        const preferred = list.find(e => e.slug === 'local' || e.id === 'local')
+        const preferred = list.find(e => e.slug === 'sit' || canonicalCommerceEnv(e.slug) === 'sit')
           || list.find(e => e.slug === 'uat' || canonicalCommerceEnv(e.slug) === 'uat')
+          || list.find(e => e.slug === 'local' || e.id === 'local')
           || list[0];
         setActiveEnvState(preferred);
         persistHubEnv(canonicalCommerceEnv(preferred.slug) || preferred.slug || preferred.id);

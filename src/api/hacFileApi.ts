@@ -19,10 +19,18 @@ export type HacFileRequest = {
     includeCdi: boolean;
     includeReturnXml: boolean;
     includeReturnTxt: boolean;
+    includeReturnCdi: boolean;
     includeShopTogether: boolean;
+    includeShopTogetherRefund: boolean;
     includeCustomerFile: boolean;
     includeMasterSales: boolean;
     includeMerchantSales: boolean;
+    txtFromDate?: string;
+    txtToDate?: string;
+    cdiFromDate?: string;
+    cdiToDate?: string;
+    masterFromDate?: string;
+    masterToDate?: string;
     generateIfMissing: boolean;
     forceGenerate: boolean;
     printContent: boolean;
@@ -84,6 +92,33 @@ export const runHacFiles = (payload: HacFileRequest) =>
         method: 'POST',
         body: JSON.stringify(payload)
     });
+
+export type OrderFileHistoryEntry = HacFilePayload & {
+    id: string;
+    runId?: string;
+    orderCode?: string;
+    env?: string;
+    bucket?: string;
+    generate?: boolean;
+    createdAt?: string;
+};
+
+export type OrderFileHistoryList = {
+    cap: number;
+    counts: Record<string, number>;
+    files: OrderFileHistoryEntry[];
+};
+
+export const listOrderFileHistory = () => hubJson<OrderFileHistoryList>('/api/hac/files/history');
+
+export const getOrderFileHistory = (id: string) =>
+    hubJson<OrderFileHistoryEntry>(`/api/hac/files/history/${encodeURIComponent(id)}`);
+
+export const deleteOrderFileHistory = (id: string) =>
+    hubJson<{ deleted: boolean }>(`/api/hac/files/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+export const clearOrderFileHistory = () =>
+    hubJson<{ deleted: number }>('/api/hac/files/history', { method: 'DELETE' });
 
 export type InspectorSnapshot = {
     error?: string;

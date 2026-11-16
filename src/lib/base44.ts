@@ -11,6 +11,7 @@ export interface Environment {
   description: string;
   is_active: boolean;
   wechatEnabled?: boolean;
+  custom?: boolean;
 }
 
 export interface TestSuite {

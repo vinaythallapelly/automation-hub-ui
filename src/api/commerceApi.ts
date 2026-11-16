@@ -1,5 +1,14 @@
 import { hubJson } from './client';
-import { channelOfSession, loadOccFields, readHubCommerceChannel, readHubCommerceLang } from '../lib/hubEnv';
+import {
+    canonicalCommerceEnv,
+    channelOfSession,
+    jwtClientId,
+    loadOccFields,
+    looksLikeJwt,
+    readHubCommerceChannel,
+    readHubCommerceEnv,
+    readHubCommerceLang
+} from '../lib/hubEnv';
 
 export type CommerceTarget = {
     id: string;
@@ -369,11 +378,31 @@ function post<T>(path: string, body: Record<string, unknown>, init: RequestInit 
     });
 }
 
+function occClientLooksTrusted(token: string): boolean {
+    const id = jwtClientId(token).toLowerCase();
+    return id.includes('cag') || id.includes('wechat') || id.includes('trusted') || id.includes('client');
+}
+
+/** OCC access token only — never a leftover CIAM/user opaque value. */
+export function occTokenOf(session: CommerceSession | null | undefined): string {
+    if (!session) {
+        return '';
+    }
+    const ordered = isCiamLoggedIn(session)
+        ? [session.token, session.guestToken, session.userToken]
+        : [session.guestToken, session.token, session.userToken];
+    const jwts = ordered
+        .map(value => String(value || '').replace(/^Bearer\s+/i, '').trim())
+        .filter(looksLikeJwt);
+    return jwts.find(occClientLooksTrusted) || jwts[0] || '';
+}
+
 function sessionBody(session: CommerceSession, extra: Record<string, unknown> = {}) {
     const channel = channelOfSession(session);
+    const headerEnv = canonicalCommerceEnv(readHubCommerceEnv());
     return {
-        env: session.env,
-        token: session.userToken || session.token,
+        env: headerEnv || session.env,
+        token: occTokenOf(session) || session.guestToken || session.token,
         userId: session.userId,
         cartId: session.cartId,
         channel,
@@ -431,6 +460,457 @@ export const commerceSearch = (session: CommerceSession, query: string, currentP
         pageSize,
         fields
     }));
+
+export type DealTabId = 'all' | 'foryou' | 'platform' | 'seller' | 'brands' | 'partners';
+
+export type DealKind = 'voucher' | 'offer';
+
+export type DealCard = {
+    id: string;
+    title: string;
+    subtitle: string;
+    validUntil?: string;
+    terms?: string;
+    badge?: string;
+    group: Exclude<DealTabId, 'all' | 'foryou'> | 'other';
+    voucherCode?: string;
+    kind: DealKind;
+    useIn?: string;
+    shopNowUrl?: string;
+    applied?: boolean;
+    applicable?: boolean;
+    unlockMessage?: string;
+    expiresLabel?: string;
+};
+
+export type VoucherDealSection = {
+    title: string;
+    items: DealCard[];
+};
+
+export type OccPagination = {
+    currentPage: number;
+    pageSize: number;
+    totalPages: number;
+    totalResults: number;
+};
+
+export type VoucherDealsBoard = {
+    saved: string;
+    applied: DealCard[];
+    available: VoucherDealSection[];
+    notApplicable: VoucherDealSection[];
+    pagination?: OccPagination;
+};
+
+export const DEAL_TAB_QUERY: Record<DealTabId, string> = {
+    all: '',
+    foryou: 'foryou',
+    platform: 'platform',
+    seller: 'seller',
+    brands: 'brands',
+    partners: 'partners'
+};
+
+export const DEAL_DELIVERY_TYPE = 'HOMETRAVELLER';
+
+export const commerceDeals = (session: CommerceSession, tabs = '', fields = loadOccFields()) =>
+    post<Record<string, unknown>>('/api/commerce/deals', sessionBody(session, {
+        tabs: tabs || undefined,
+        deliveryType: DEAL_DELIVERY_TYPE,
+        fields
+    }));
+
+function formatDealDate(value: string): string {
+    if (!value) {
+        return '';
+    }
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+        return value;
+    }
+    return date.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function dealText(value: unknown): string {
+    if (value == null) {
+        return '';
+    }
+    if (typeof value === 'string' || typeof value === 'number') {
+        return String(value).trim();
+    }
+    if (typeof value === 'object') {
+        const row = value as Record<string, unknown>;
+        return dealText(row.formattedValue ?? row.value ?? row.name ?? row.code ?? row.text);
+    }
+    return '';
+}
+
+function dealGroup(raw: string): DealCard['group'] {
+    const value = raw.toLowerCase().replace(/[\s_-]+/g, '');
+    if (value.includes('platform') || value.includes('isc') || value.includes('ishop') || value.includes('cag') || value.includes('sitewide') || value.includes('monarch')) {
+        return 'platform';
+    }
+    if (value.includes('seller') || value.includes('merchant') || value.includes('mirakl') || value.includes('shop')) {
+        return 'seller';
+    }
+    if (value.includes('brand')) {
+        return 'brands';
+    }
+    if (value.includes('partner')) {
+        return 'partners';
+    }
+    return 'other';
+}
+
+function asDealCard(raw: unknown, fallbackGroup: DealCard['group'], index: number): DealCard | null {
+    if (!raw || typeof raw !== 'object') {
+        return null;
+    }
+    const row = raw as Record<string, unknown>;
+    const title = dealText(row.title ?? row.name ?? row.headline ?? row.dealName ?? row.promotionName ?? row.voucherName);
+    const minSpend = dealText(row.minSpend ?? row.minimumSpend ?? row.minBasket ?? row.threshold);
+    const cap = dealText(row.maxCap ?? row.discountCap ?? row.maximumDiscount ?? row.cap);
+    const subtitle = dealText(row.subtitle ?? row.subTitle ?? row.description ?? row.shortDescription)
+        || [minSpend && `S$${minSpend.replace(/^S\$/, '')} min spend.`, cap && `S$${cap.replace(/^S\$/, '')} discount cap.`]
+            .filter(Boolean)
+            .join(' ');
+    if (Array.isArray(row.vouchers) || Array.isArray(row.tabs)) {
+        return null;
+    }
+    const validUntil = formatDealDate(
+        dealText(row.validityEndDate ?? row.validUntil ?? row.validTill ?? row.expiryDate ?? row.endDate ?? row.validTo)
+    );
+    const terms = dealText(row.terms ?? row.tnc ?? row.termsAndConditions ?? row.legal);
+    const badge = dealText(row.badge ?? row.label ?? row.tag ?? row.ribbon ?? row.merchantName ?? row.brandName);
+    const nestedVoucher = row.voucher && typeof row.voucher === 'object' ? row.voucher as Record<string, unknown> : {};
+    const nestedCoupon = row.coupon && typeof row.coupon === 'object' ? row.coupon as Record<string, unknown> : {};
+    const nestedPromotion = row.promotion && typeof row.promotion === 'object' ? row.promotion as Record<string, unknown> : {};
+    const voucherCode = dealText(
+        row.voucherCode
+        ?? row.voucherId
+        ?? nestedVoucher.code
+        ?? nestedVoucher.voucherCode
+        ?? nestedCoupon.code
+        ?? nestedPromotion.code
+        ?? row.couponCode
+        ?? row.couponId
+        ?? row.promotionCode
+        ?? row.code
+    );
+    const kindRaw = dealText(row.kind ?? row.dealType ?? row.type ?? row.offerType).toLowerCase();
+    const group = dealGroup(dealText(row.tab ?? row.tabs ?? row.category ?? row.group ?? row.source ?? row.channel) || fallbackGroup);
+    const id = dealText(row.id ?? row.uid ?? voucherCode) || `${group}-${index}`;
+    const status = dealText(row.status ?? row.state).toLowerCase().replace(/[\s-]+/g, '_');
+    const applied = row.applied === true || row.isApplied === true || status === 'applied';
+    const locked = row.greyedOut === true
+        || row.applicable === false
+        || row.notApplicable === true
+        || row.eligible === false
+        || status === 'notapplicable'
+        || status === 'not_available';
+    const remaining = dealText(row.remainingAmount ?? row.shortfall ?? row.amountToUnlock ?? row.addMore);
+    const unlockMessage = dealText(row.unlockMessage ?? row.notApplicableReason ?? row.ineligibleReason ?? row.message)
+        || (remaining ? `Add ${remaining.startsWith('$') || remaining.startsWith('S$') ? remaining : `$${remaining}`} more to unlock this discount` : '');
+    if (!title && !subtitle && !voucherCode) {
+        return null;
+    }
+    return {
+        id,
+        title: title || 'Offer',
+        subtitle,
+        validUntil: validUntil || undefined,
+        terms: terms || undefined,
+        badge: badge || (dealText(row.sitewide) === 'true' ? 'Sitewide' : undefined),
+        group,
+        voucherCode: voucherCode || undefined,
+        kind: kindRaw.includes('offer') ? 'offer' : 'voucher',
+        useIn: dealText(row.useIn ?? row.usageWindow ?? row.validFor) || undefined,
+        shopNowUrl: dealText(row.shopUrl ?? row.shopNow ?? row.shopNowUrl ?? row.url ?? row.redirectUrl ?? row.link ?? row.ctaUrl) || undefined,
+        applied,
+        applicable: applied ? false : !locked,
+        unlockMessage: unlockMessage || undefined,
+        expiresLabel: dealText(row.expiresIn ?? row.expiryCountdown ?? row.remainingTime ?? row.useIn) || undefined
+    };
+}
+
+const DEAL_LIST_KEYS = ['deals', 'dealList', 'vouchers', 'offers', 'dealWsDTO', 'dealsWsDTO', 'voucherList', 'offerList'];
+
+function collectDealNodes(raw: unknown, inherited: DealCard['group'], into: DealCard[], depth = 0) {
+    if (raw == null || depth > 5) {
+        return;
+    }
+    if (Array.isArray(raw)) {
+        raw.forEach((item, index) => {
+            const card = asDealCard(item, inherited, into.length + index);
+            if (card) {
+                into.push(card);
+            } else {
+                collectDealNodes(item, inherited, into, depth + 1);
+            }
+        });
+        return;
+    }
+    if (typeof raw !== 'object') {
+        return;
+    }
+    const row = raw as Record<string, unknown>;
+    const self = asDealCard(row, inherited, into.length);
+    if (self && DEAL_LIST_KEYS.every(key => row[key] == null)) {
+        into.push(self);
+        return;
+    }
+    for (const key of DEAL_LIST_KEYS) {
+        if (row[key] != null) {
+            collectDealNodes(row[key], inherited, into, depth + 1);
+        }
+    }
+    for (const [key, value] of Object.entries(row)) {
+        if (DEAL_LIST_KEYS.includes(key) || value == null || typeof value !== 'object') {
+            continue;
+        }
+        const grouped = dealGroup(key);
+        if (grouped !== 'other' || Array.isArray(value)) {
+            collectDealNodes(value, grouped === 'other' ? inherited : grouped, into, depth + 1);
+        }
+    }
+}
+
+export function asDeals(payload: Record<string, unknown> | null | undefined): DealCard[] {
+    const cards: DealCard[] = [];
+    collectDealNodes(payload || {}, 'other', cards);
+    const seen = new Set<string>();
+    return cards.filter(card => {
+        const key = `${card.id}|${card.title}|${card.voucherCode || ''}`;
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    });
+}
+
+function cardsAt(raw: unknown, fallback: DealCard['group'] = 'other'): DealCard[] {
+    if (raw == null) {
+        return [];
+    }
+    if (Array.isArray(raw)) {
+        return raw.map((item, index) => asDealCard(item, fallback, index)).filter((item): item is DealCard => item != null);
+    }
+    if (typeof raw === 'object') {
+        return asDeals(raw as Record<string, unknown>);
+    }
+    return [];
+}
+
+function firstList(row: Record<string, unknown>, keys: string[]): DealCard[] {
+    for (const key of keys) {
+        if (row[key] != null) {
+            return cardsAt(row[key], dealGroup(key));
+        }
+    }
+    return [];
+}
+
+function notApplicableSections(raw: unknown): { title: string; items: DealCard[] }[] {
+    if (raw == null) {
+        return [];
+    }
+    if (Array.isArray(raw)) {
+        const items = cardsAt(raw);
+        return items.length ? [{ title: groupTitle(items[0].group), items }] : [];
+    }
+    if (typeof raw !== 'object') {
+        return [];
+    }
+    const row = raw as Record<string, unknown>;
+    const nested = Object.entries(row)
+        .filter(([, value]) => Array.isArray(value))
+        .map(([key, value]) => {
+            const group = dealGroup(key);
+            const items = cardsAt(value, group);
+            return { title: groupTitle(group === 'other' ? 'other' : group), items };
+        })
+        .filter(section => section.items.length > 0);
+    if (nested.length > 0) {
+        return nested;
+    }
+    const items = cardsAt(raw);
+    return items.length ? [{ title: groupTitle(items[0].group), items }] : [];
+}
+
+export function groupTitle(group: DealCard['group'] | string): string {
+    switch (String(group || '').toLowerCase().replace(/[\s_-]+/g, '')) {
+        case 'platform':
+        case 'ishopchangi':
+        case 'isc':
+            return 'Platform';
+        case 'seller':
+            return 'Seller';
+        case 'brands':
+        case 'brand':
+            return 'Brands';
+        case 'partners':
+        case 'partnersothers':
+            return 'Partners & Others';
+        case 'foryou':
+            return 'For You';
+        default:
+            return 'Vouchers';
+    }
+}
+
+function voucherBuckets(payload: unknown): Record<string, unknown>[] {
+    if (Array.isArray(payload)) {
+        return payload.filter(item => item && typeof item === 'object') as Record<string, unknown>[];
+    }
+    if (payload && typeof payload === 'object') {
+        const row = payload as Record<string, unknown>;
+        if (Array.isArray(row.voucherDeals)) {
+            return voucherBuckets(row.voucherDeals);
+        }
+        if (Array.isArray(row.tabs)) {
+            return [row];
+        }
+    }
+    return [];
+}
+
+function sectionsFromOccTabs(tabs: unknown, kind: 'applied' | 'available' | 'locked'): VoucherDealSection[] {
+    if (!Array.isArray(tabs)) {
+        return [];
+    }
+    return tabs.map(tab => {
+        const row = (tab && typeof tab === 'object' ? tab : {}) as Record<string, unknown>;
+        const code = dealText(row.code ?? row.tabName);
+        const title = dealText(row.tabName) || groupTitle(dealGroup(code));
+        const group = dealGroup(code || title);
+        const items = cardsAt(row.vouchers, group).map(item => ({
+            ...item,
+            group: item.group === 'other' ? group : item.group,
+            applied: kind === 'applied',
+            applicable: kind === 'available'
+        }));
+        return { title, items };
+    }).filter(section => section.items.length > 0);
+}
+
+export function asVoucherDeals(payload: unknown): VoucherDealsBoard {
+    const buckets = voucherBuckets(payload);
+    if (buckets.length > 0) {
+        const applied: DealCard[] = [];
+        const available: VoucherDealSection[] = [];
+        const notApplicable: VoucherDealSection[] = [];
+        let saved = '';
+        for (const bucket of buckets) {
+            saved = saved || dealText(bucket.savedAmount ?? bucket.totalSaved ?? bucket.youHaveSaved ?? bucket.saved);
+            const name = dealText(bucket.tabName ?? bucket.name ?? bucket.code).toUpperCase().replace(/[\s-]+/g, '_');
+            if (name.includes('NOT_AVAILABLE') || name.includes('UNAVAILABLE') || name === 'NOTAVAILABLE') {
+                notApplicable.push(...sectionsFromOccTabs(bucket.tabs, 'locked'));
+            } else if (name.includes('APPLIED')) {
+                applied.push(...sectionsFromOccTabs(bucket.tabs, 'applied').flatMap(section => section.items));
+            } else if (name.includes('AVAILABLE')) {
+                available.push(...sectionsFromOccTabs(bucket.tabs, 'available'));
+            }
+        }
+        return { saved, applied, available, notApplicable, pagination: firstOccPagination(payload, buckets) };
+    }
+    const row = (payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? payload
+        : {}) as Record<string, unknown>;
+    const saved = dealText(row.savedAmount ?? row.totalSaved ?? row.youHaveSaved ?? row.saved ?? row.totalDiscount);
+    const applied = firstList(row, ['appliedVouchers', 'appliedDeals', 'applied', 'selectedVouchers']);
+    const availableItems = firstList(row, ['availableVouchers', 'applicableVouchers', 'eligibleVouchers', 'availableDeals', 'available']);
+    const locked = notApplicableSections(row.notApplicableVouchers ?? row.inapplicableVouchers ?? row.lockedVouchers ?? row.notApplicableDeals ?? row.notApplicable);
+    return {
+        saved,
+        applied,
+        available: availableItems.length ? [{ title: 'Available', items: availableItems }] : [],
+        notApplicable: locked,
+        pagination: firstOccPagination(payload)
+    };
+}
+
+export function firstOccPagination(payload: unknown, extra: unknown[] = []): OccPagination | undefined {
+    const direct = occPaginationOf(payload);
+    if (direct) {
+        return direct;
+    }
+    if (Array.isArray(payload)) {
+        for (const item of payload) {
+            const nested = occPaginationOf(item);
+            if (nested) {
+                return nested;
+            }
+        }
+    }
+    if (payload && typeof payload === 'object') {
+        const row = payload as Record<string, unknown>;
+        for (const key of ['voucherDeals', 'deals', 'data']) {
+            const nested = firstOccPagination(row[key]);
+            if (nested) {
+                return nested;
+            }
+        }
+    }
+    for (const item of extra) {
+        const nested = occPaginationOf(item);
+        if (nested) {
+            return nested;
+        }
+    }
+    return undefined;
+}
+
+function occPaginationOf(raw: unknown): OccPagination | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return undefined;
+    }
+    const row = raw as Record<string, unknown>;
+    const node = row.pagination && typeof row.pagination === 'object' && !Array.isArray(row.pagination)
+        ? row.pagination as Record<string, unknown>
+        : (row.pageSize != null || row.totalPages != null || row.totalResults != null || row.numberOfPages != null
+            ? row
+            : null);
+    if (!node) {
+        return undefined;
+    }
+    const currentPage = Number(node.currentPage ?? node.page ?? 0);
+    const pageSize = Number(node.pageSize ?? node.size ?? 0);
+    const totalResults = Number(node.totalResults ?? node.totalNumberOfResults ?? node.total ?? 0);
+    let totalPages = Number(node.totalPages ?? node.numberOfPages ?? node.pageCount ?? 0);
+    if (!Number.isFinite(totalPages) || totalPages < 1) {
+        totalPages = pageSize > 0 && Number.isFinite(totalResults)
+            ? Math.max(1, Math.ceil(totalResults / pageSize))
+            : 1;
+    }
+    if (!Number.isFinite(currentPage) && !Number.isFinite(pageSize)) {
+        return undefined;
+    }
+    return {
+        currentPage: Number.isFinite(currentPage) && currentPage > 0 ? currentPage : 0,
+        pageSize: Number.isFinite(pageSize) && pageSize > 0 ? pageSize : 0,
+        totalPages: Math.max(1, totalPages),
+        totalResults: Number.isFinite(totalResults) && totalResults > 0 ? totalResults : 0
+    };
+}
+
+export function appliedDealCards(cart: Record<string, unknown> | null | undefined): DealCard[] {
+    return appliedVouchers(cart).map((voucher, index) => {
+        const code = voucherCodeOf(voucher);
+        const discount = voucherDiscount(voucher, cart);
+        return {
+            id: code || `applied-${index}`,
+            title: dealText(voucher.name) || code || 'Voucher',
+            subtitle: discount ? `${typeof discount === 'object' ? dealText(discount) : String(discount)} off` : '',
+            group: 'other' as const,
+            voucherCode: code || undefined,
+            kind: 'voucher' as const,
+            applied: true,
+            applicable: false
+        };
+    });
+}
 
 export const commerceProduct = (session: CommerceSession, productCode: string, fields = loadOccFields()) =>
     post<ProductHit>('/api/commerce/products', sessionBody(session, { productCode, fields }));
@@ -665,6 +1145,43 @@ export const commerceUpdateWishlistQty = (
         ...(oddEntry != null ? { oddEntry } : {})
     }));
 
+export const VOUCHER_DEALS_PAGE_SIZE_KEY = 'commerceVoucherDealsPageSize';
+export const VOUCHER_DEALS_PAGE_SIZES = [20, 100, 500, 1000] as const;
+export const VOUCHER_DEALS_PAGE_SIZE_MAX = 1000;
+export const VOUCHER_DEALS_PAGE_SIZE = 100;
+
+export function clampVoucherDealsPageSize(value: unknown): number {
+    const size = Number(value);
+    if (!Number.isFinite(size) || size < 1) {
+        return VOUCHER_DEALS_PAGE_SIZE;
+    }
+    return Math.min(Math.floor(size), VOUCHER_DEALS_PAGE_SIZE_MAX);
+}
+
+export function loadVoucherDealsPageSize(): number {
+    try {
+        return clampVoucherDealsPageSize(localStorage.getItem(VOUCHER_DEALS_PAGE_SIZE_KEY));
+    } catch {
+        return VOUCHER_DEALS_PAGE_SIZE;
+    }
+}
+
+export function persistVoucherDealsPageSize(pageSize: number): number {
+    const size = clampVoucherDealsPageSize(pageSize);
+    localStorage.setItem(VOUCHER_DEALS_PAGE_SIZE_KEY, String(size));
+    return size;
+}
+
+export const commerceVoucherDeals = (
+    session: CommerceSession,
+    currentPage = 0,
+    pageSize = loadVoucherDealsPageSize()
+) =>
+    post<unknown>('/api/commerce/carts/voucherdeals', sessionBody(session, {
+        currentPage,
+        pageSize: clampVoucherDealsPageSize(pageSize)
+    }));
+
 export const commerceApplyVoucher = (session: CommerceSession, voucherId: string) =>
     post<Record<string, unknown>>('/api/commerce/carts/vouchers', sessionBody(session, { voucherId }));
 
@@ -785,6 +1302,9 @@ export function flightWhenLabel(flight: ScheduledFlight, flightType: string): st
 
 export const commerceOrders = (session: CommerceSession) =>
     post<Record<string, unknown>>('/api/commerce/orders', sessionBody(session));
+
+export const commerceActiveOrders = (session: CommerceSession) =>
+    post<Record<string, unknown>>('/api/commerce/active-orders', sessionBody(session));
 
 export const commerceOrder = (session: CommerceSession, orderCode: string, fields = 'FULL') =>
     post<Record<string, unknown>>('/api/commerce/orders/detail', sessionBody(session, { orderCode, fields }));
@@ -1113,7 +1633,34 @@ export function voucherCodeOf(voucher: AppliedVoucher): string {
     return String(voucher.voucherCode || voucher.code || '').trim();
 }
 
+export function orderVoucherLines(order: Record<string, unknown> | null | undefined): Array<{ code: string; amount: unknown }> {
+    const discounts = order?.appliedVoucherDiscounts;
+    if (Array.isArray(discounts) && discounts.length) {
+        return discounts.flatMap(row => {
+            const item = row as { code?: string; amount?: unknown };
+            const code = String(item.code || '').trim();
+            return code ? [{ code, amount: item.amount }] : [];
+        });
+    }
+    return appliedVouchers(order).flatMap(voucher => {
+        const code = voucherCodeOf(voucher);
+        if (!code) {
+            return [];
+        }
+        const own = voucher.appliedValue
+            || voucher.valueFormatted
+            || (typeof voucher.value === 'number' && voucher.value > 0 ? voucher.value : undefined);
+        return [{ code, amount: own }];
+    });
+}
+
 export function voucherDiscount(voucher: AppliedVoucher, cart: Record<string, unknown> | null | undefined): unknown {
+    const code = voucherCodeOf(voucher);
+    const lines = orderVoucherLines(cart);
+    const match = lines.find(line => line.code.toLowerCase() === code.toLowerCase());
+    if (match?.amount && (priceValue(match.amount) > 0 || (match.amount as Money | undefined)?.formattedValue)) {
+        return match.amount;
+    }
     if (priceValue(voucher.appliedValue) > 0 || voucher.appliedValue?.formattedValue) {
         return voucher.appliedValue;
     }
@@ -1123,11 +1670,13 @@ export function voucherDiscount(voucher: AppliedVoucher, cart: Record<string, un
     if (typeof voucher.value === 'number' && voucher.value > 0) {
         return voucher.value;
     }
-    if (priceValue(cart?.orderDiscounts) > 0 || (cart?.orderDiscounts as Money | undefined)?.formattedValue) {
-        return cart?.orderDiscounts;
-    }
-    if (priceValue(cart?.totalDiscounts) > 0 || (cart?.totalDiscounts as Money | undefined)?.formattedValue) {
-        return cart?.totalDiscounts;
+    if (appliedVouchers(cart).length <= 1) {
+        if (priceValue(cart?.orderDiscounts) > 0 || (cart?.orderDiscounts as Money | undefined)?.formattedValue) {
+            return cart?.orderDiscounts;
+        }
+        if (priceValue(cart?.totalDiscounts) > 0 || (cart?.totalDiscounts as Money | undefined)?.formattedValue) {
+            return cart?.totalDiscounts;
+        }
     }
     return undefined;
 }
@@ -1984,8 +2533,26 @@ export function asCart(payload: Record<string, unknown> | null | undefined): Rec
 }
 
 export function asCartGroups(cart: Record<string, unknown> | null | undefined): CartGroup[] {
-    const groups = asCart(cart).cartGroups;
-    return Array.isArray(groups) ? groups as CartGroup[] : [];
+    const root = asCart(cart);
+    const groups = root.cartGroups;
+    if (Array.isArray(groups) && groups.length) {
+        return groups as CartGroup[];
+    }
+    const entries = Array.isArray(root.entries) ? root.entries as CartEntry[] : [];
+    if (!entries.length) {
+        return [];
+    }
+    const byType = new Map<string, CartEntry[]>();
+    for (const entry of entries) {
+        const type = String(entry.checkoutType || 'DEPARTURE');
+        const list = byType.get(type) || [];
+        list.push(entry);
+        byType.set(type, list);
+    }
+    return Array.from(byType.entries()).map(([checkoutType, orderEntries]) => ({
+        checkoutType,
+        entryGroups: [{ orderEntries, totalItems: orderEntries.length }]
+    }));
 }
 
 export function asPwps(cart: Record<string, unknown> | null | undefined): PurchaseWithPurchase[] {
@@ -2061,6 +2628,9 @@ export function asOrders(payload: Record<string, unknown> | null | undefined): A
     }
     if (Array.isArray(payload.orders)) {
         return payload.orders as Array<Record<string, unknown>>;
+    }
+    if (Array.isArray(payload.orderList)) {
+        return payload.orderList as Array<Record<string, unknown>>;
     }
     const nested = payload.orderHistoryList as Record<string, unknown> | undefined;
     if (nested && Array.isArray(nested.orders)) {

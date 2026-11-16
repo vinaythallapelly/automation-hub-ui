@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Minus, Plus } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
@@ -65,7 +65,6 @@ function percentOff(price?: { value?: number }, origin?: { value?: number }): nu
 export const CommercePdp: React.FC = () => {
     const hook = useCommerceSession();
     const { session, setSession } = hook;
-    const navigate = useNavigate();
     const [params] = useSearchParams();
     const code = params.get('code') || localStorage.getItem(COMMERCE_PRODUCT_KEY) || '';
     const [product, setProduct] = useState<ProductHit | null>(null);
@@ -217,7 +216,6 @@ export const CommercePdp: React.FC = () => {
                 }
             }
             toast.success('Added to cart', `${offer.code} × ${qty} / ${selectedType}`);
-            navigate('/commerce/cart');
         } catch (error) {
             toast.error('Add failed', parseCommerceError(error));
         } finally {
@@ -244,7 +242,6 @@ export const CommercePdp: React.FC = () => {
             );
             toast.success('Added to ShopTogether cart', `${offer.code} × ${qty} / ${selectedType}`);
             saveCartView('shopTogether');
-            navigate('/commerce/cart');
         } catch (error) {
             toast.error('ShopTogether add failed', parseCommerceError(error));
         } finally {

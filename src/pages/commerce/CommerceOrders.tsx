@@ -14,6 +14,7 @@ import {
     commerceCheckOrder,
     commerceFrontEndValidate,
     commerceGetCart,
+    commerceActiveOrders,
     commerceOrders,
     commercePaymentRelay,
     occFailed,
@@ -70,23 +71,38 @@ async function newestOrderCode(session: Parameters<typeof commerceOrders>[0], kn
     return String(list[0]?.code || '');
 }
 
-export const CommerceOrders: React.FC = () => {
+export const CommerceActiveOrders: React.FC = () => <CommerceOrders kind="active" />;
+
+export const CommerceOrderHistory: React.FC = () => <CommerceOrders kind="history" />;
+
+export const CommerceOrders: React.FC<{ kind?: 'active' | 'history' }> = ({ kind = 'active' }) => {
     const hook = useCommerceSession();
     const { session } = hook;
     const [params] = useSearchParams();
     const [orders, setOrders] = useState<Array<Record<string, unknown>>>([]);
+    const [occUrl, setOccUrl] = useState('');
     const [busy, setBusy] = useState(false);
-    const [returning, setReturning] = useState(isPaymentReturn(params));
+    const [returning, setReturning] = useState(kind === 'active' && isPaymentReturn(params));
     const handledReturn = useRef(false);
+    const listPath = kind === 'history' ? '/orders/history' : '/orders';
+    const title = kind === 'history' ? 'Orders' : 'Active orders';
+    const occPath = kind === 'history'
+        ? 'GET /users/{userId}/orders'
+        : 'GET /users/{userId}/active-orders';
 
     const load = async () => {
         if (!session) {
             return [];
         }
         setBusy(true);
+        setOrders([]);
+        setOccUrl('');
         try {
-            const result = await commerceOrders(session);
+            const result = kind === 'history'
+                ? await commerceOrders(session)
+                : await commerceActiveOrders(session);
             const list = asOrders(result);
+            setOccUrl(String(result.occUrl || result.occPath || ''));
             setOrders(list);
             return list;
         } finally {
@@ -98,10 +114,10 @@ export const CommerceOrders: React.FC = () => {
         if (!session?.token) {
             return;
         }
-        const paid = isPaymentReturn(params);
+        const paid = kind === 'active' && isPaymentReturn(params);
         if (!paid) {
             setReturning(false);
-            void load().catch(error => toast.error('Orders failed', parseCommerceError(error)));
+            void load().catch(error => toast.error(`${title} failed`, parseCommerceError(error)));
             return;
         }
         if (handledReturn.current) {
@@ -153,10 +169,10 @@ export const CommerceOrders: React.FC = () => {
                 return;
             }
             setReturning(false);
-            toast.error('Order confirmation missing', 'Payment returned but no order code yet. Showing My Orders.');
-            await load().catch(error => toast.error('Orders failed', parseCommerceError(error)));
+            toast.error('Order confirmation missing', 'Payment returned but no order code yet. Showing Active orders.');
+            await load().catch(error => toast.error(`${title} failed`, parseCommerceError(error)));
         })();
-    }, [session?.token, session?.userId, session?.cartId, params]);
+    }, [session?.token, session?.userId, session?.cartId, params, kind]);
 
     if (returning) {
         return (
@@ -167,16 +183,23 @@ export const CommerceOrders: React.FC = () => {
     }
 
     return (
-        <CommerceFrame hook={hook} title="My Orders" subtitle="Orders placed with this CIAM account." requireLogin={false}>
+        <CommerceFrame hook={hook} title={title} subtitle={`${occPath}. Click an order for GET /users/{userId}/orders/{code}.`} requireLogin={false}>
             <div className="space-y-3 max-w-3xl">
-                <div className="flex justify-between items-center">
-                    <h3 className="text-sm font-bold">My Orders</h3>
+                <div className="flex justify-between items-center gap-3">
+                    <div>
+                        <h3 className="text-sm font-bold">{title}</h3>
+                        {occUrl ? (
+                            <p className="text-[10px] font-mono text-muted-foreground break-all">{occUrl}</p>
+                        ) : null}
+                    </div>
                     <button disabled={busy} onClick={() => void load()} className="text-[10px] font-bold">Refresh</button>
                 </div>
                 {orders.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No orders returned for this user yet.</p>
                 ) : (
-                    orders.map(order => <OrderListCard key={String(order.code)} order={order} />)
+                    orders.map(order => (
+                        <OrderListCard key={String(order.code)} order={order} listPath={listPath} />
+                    ))
                 )}
             </div>
         </CommerceFrame>

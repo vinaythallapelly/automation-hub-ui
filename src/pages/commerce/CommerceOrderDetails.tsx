@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
 import { CommerceFrame } from './CommerceFrame';
@@ -12,7 +12,11 @@ export const CommerceOrderDetails: React.FC = () => {
     const hook = useCommerceSession();
     const { session } = hook;
     const { orderCode } = useParams();
+    const location = useLocation();
     const code = orderCode || '';
+    const from = (location.state as { from?: string } | null)?.from;
+    const backPath = from === '/orders/history' ? '/orders/history' : '/orders';
+    const backLabel = backPath === '/orders/history' ? 'Orders' : 'Active orders';
     const [order, setOrder] = useState<Record<string, unknown> | null>(null);
 
     const load = () => {
@@ -36,7 +40,7 @@ export const CommerceOrderDetails: React.FC = () => {
         <CommerceFrame hook={hook} title="Order Details" subtitle={`Transaction ${code || ''}`}>
             <div className="max-w-3xl space-y-3">
                 <div className="flex justify-between items-start gap-3">
-                    <Link to="/orders" className="text-xs text-primary pt-1">← My Orders</Link>
+                    <Link to={backPath} className="text-xs text-primary pt-1">← {backLabel}</Link>
                     {showCancel && session && order ? (
                         <CancelOrderPanel session={session} order={order} onDone={load} />
                     ) : order ? (

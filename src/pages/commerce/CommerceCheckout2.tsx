@@ -169,6 +169,7 @@ export const CommerceCheckout2: React.FC = () => {
             hook={hook}
             title="Checkout 2"
             subtitle="Retry save of flight / delivery / landside from Checkout 1, then payment."
+            requireLogin={false}
             allowNext={canContinue}
             nextBlockedReason={blockedMessage}
         >

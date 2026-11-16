@@ -215,11 +215,26 @@ export function useCommerceSession() {
             return;
         }
         let cancelled = false;
-        void ensureGuestToken(env, selected).then(next => {
+        void ensureGuestToken(env, selected).then(async next => {
             if (cancelled || !next) {
                 return;
             }
-            setSession(next);
+            const stored = loadSession();
+            if (stored?.cartId
+                    && canonicalCommerceEnv(stored.env) === env
+                    && (!stored.userId || stored.userId === 'anonymous')) {
+                next = { ...next, cartId: stored.cartId };
+            }
+            try {
+                const bound = await ensureCommerceCart(next);
+                if (!cancelled) {
+                    setSession(bound.session);
+                }
+            } catch {
+                if (!cancelled) {
+                    setSession(next);
+                }
+            }
         });
         return () => {
             cancelled = true;

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Info, Minus, Plus } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import {
@@ -30,6 +30,7 @@ import {
     voucherCodeOf,
     voucherDiscount
 } from '../../api/commerceApi';
+import { VoucherDealsModal, VouchersCodesPanel } from './VoucherDealsModal';
 
 type SummaryProps = {
     cart: Record<string, unknown> | null;
@@ -56,9 +57,10 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
     shippingFee,
     onCart
 }) => {
+    const navigate = useNavigate();
     const [code, setCode] = useState('');
     const [working, setWorking] = useState(false);
-    const [promoNote, setPromoNote] = useState('');
+    const [voucherOpen, setVoucherOpen] = useState(false);
     const locked = busy || working;
     const items = cartItemCount(cart);
     const vouchers = appliedVouchers(cart);
@@ -85,11 +87,9 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
         setWorking(true);
         try {
             onCart?.(asCart(await commerceApplyVoucher(session, code.trim())));
-            setPromoNote('Promo code applied successfully.');
             setCode('');
             toast.success('Voucher applied', code.trim());
         } catch (error) {
-            setPromoNote('');
             toast.error('Voucher failed', parseCommerceError(error));
         } finally {
             setWorking(false);
@@ -104,7 +104,6 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
         setWorking(true);
         try {
             onCart?.(asCart(await commerceDeleteVoucher(session, voucherId)));
-            setPromoNote('');
             toast.success('Voucher removed', voucherId);
         } catch (error) {
             toast.error('Remove voucher failed', parseCommerceError(error));
@@ -119,40 +118,26 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
     };
 
     return (
-        <aside className="border rounded-xl bg-card p-4 space-y-3 lg:sticky lg:top-4">
+        <aside className="space-y-3 lg:sticky lg:top-4">
+            {allowPromo && session?.cartId && (
+                <VouchersCodesPanel
+                    code={code}
+                    onCode={setCode}
+                    locked={locked}
+                    onApply={() => void applyPromo()}
+                    onViewAll={() => setVoucherOpen(true)}
+                />
+            )}
+            <div className="border rounded-xl bg-card p-4 space-y-3">
             <h3 className="text-sm font-bold">Order Summary</h3>
             <SummaryRow label={`Subtotal (${items} Item(s))`} value={money(cart?.subTotal || cart?.totalPrice)} />
-            {allowPromo && vouchers.length === 0 && (
-                <div className="flex gap-2">
-                    <input
-                        value={code}
-                        onChange={e => setCode(e.target.value)}
-                        placeholder="Enter Promo Code"
-                        disabled={locked}
-                        className="flex-1 p-2 text-xs border rounded-lg"
-                    />
-                    <button
-                        type="button"
-                        disabled={locked || !code.trim()}
-                        onClick={() => void applyPromo()}
-                        className="px-3 py-1 text-[10px] font-bold border rounded-lg disabled:opacity-40"
-                    >
-                        APPLY
-                    </button>
-                </div>
-            )}
             {vouchers.map(voucher => {
                 const voucherId = voucherCodeOf(voucher);
                 const discount = voucherDiscount(voucher, cart);
                 return (
-                    <div key={voucherId || 'promo'} className="space-y-1">
-                        <SummaryRow
-                            label={`Promo code applied - ${voucherId}`}
-                            value={discount ? moneyNeg(discount) : '—'}
-                            muted
-                        />
-                        <div className="flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5">
-                            <span className="text-[11px] text-emerald-700">{voucherId}</span>
+                    <div key={voucherId || 'promo'} className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                            <p className="text-xs text-emerald-700">Promo code applied - {voucherId}</p>
                             <button
                                 type="button"
                                 disabled={locked}
@@ -162,10 +147,10 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
                                 REMOVE
                             </button>
                         </div>
+                        <span className="text-xs text-emerald-700 whitespace-nowrap">{discount ? moneyNeg(discount) : '—'}</span>
                     </div>
                 );
             })}
-            {promoNote && <p className="text-[11px] text-emerald-700">{promoNote}</p>}
             <SummaryRow label={totalLabel} value={money(total)} />
             <SummaryRow label="Shipping fee" value={shippingAmount > 0 ? money(shipping) : 'S$0.00'} />
             {showShippingNote && shippingAmount <= 0 && (
@@ -190,6 +175,27 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
                         Secure checkout
                     </button>
                 )
+            )}
+            </div>
+            {voucherOpen && session?.cartId && (
+                <VoucherDealsModal
+                    session={session}
+                    cart={cart}
+                    onClose={() => setVoucherOpen(false)}
+                    onCart={next => onCart?.(next)}
+                    onShopNow={url => {
+                        setVoucherOpen(false);
+                        if (!url) {
+                            navigate('/commerce/search');
+                            return;
+                        }
+                        if (url.startsWith('/')) {
+                            navigate(url);
+                            return;
+                        }
+                        window.open(url, '_blank', 'noopener');
+                    }}
+                />
             )}
         </aside>
     );

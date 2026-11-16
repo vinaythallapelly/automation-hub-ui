@@ -13,7 +13,7 @@ const STEPS = [
     { path: '/commerce/checkout/1', label: 'Checkout 1' },
     { path: '/commerce/checkout/2', label: 'Checkout 2' },
     { path: '/commerce/checkout/3', label: 'Checkout 3' },
-    { path: '/orders', label: 'Orders' }
+    { path: '/orders', label: 'Active orders' }
 ];
 
 type Hook = ReturnType<typeof useCommerceSession>;

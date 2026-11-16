@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Copy, Eye, FileText, Play, RefreshCw, AlertTriangle } from 'lucide-react';
+import { Copy, Eye, FileText, Play, RefreshCw, AlertTriangle, Trash2 } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useApp } from '../../components/AppContext';
 import { HubEnvironmentCard } from '../../api/systemApi';
@@ -8,10 +8,16 @@ import {
     HacFilePayload,
     HacFileRequest,
     LAST_LMS_ORDER_KEY,
+    OrderFileHistoryEntry,
+    clearOrderFileHistory,
+    deleteOrderFileHistory,
+    getOrderFileHistory,
+    listOrderFileHistory,
     previewHacFiles,
     runHacFiles
 } from '../../api/hacFileApi';
-import { LmsFileList } from '../../components/lms/LmsFilePopup';
+import { LmsFileList, LmsFilePopup } from '../../components/lms/LmsFilePopup';
+import { displayName, fileHeading } from '../../components/lms/lmsFileMeta';
 
 function parseError(error: unknown): string {
     if (!(error instanceof Error)) {
@@ -45,7 +51,9 @@ function parseKinds(raw: string | null): {
     cdi: boolean;
     returnXml: boolean;
     returnTxt: boolean;
+    returnCdi: boolean;
     shopTogether: boolean;
+    shopTogetherRefund: boolean;
     customer: boolean;
     master: boolean;
     merchant: boolean;
@@ -58,17 +66,82 @@ function parseKinds(raw: string | null): {
         return null;
     }
     const cdi = parts.has('cdi');
+    const shopTogether = parts.has('shoptogether') || parts.has('stsales') || cdi;
     return {
         xml: parts.has('xml'),
         txt: parts.has('txt'),
-        cdi,
+        cdi: cdi || parts.has('iscsales') || parts.has('salescdi'),
         returnXml: parts.has('returnxml') || parts.has('refundxml'),
         returnTxt: parts.has('returntxt') || parts.has('refundtxt'),
-        shopTogether: parts.has('shoptogether') || cdi,
+        returnCdi: cdi || parts.has('refundcdi') || parts.has('iscrefund') || parts.has('returncdi'),
+        shopTogether,
+        shopTogetherRefund: parts.has('strefund') || parts.has('shoptogetherrefund') || shopTogether,
         customer: parts.has('customer'),
         master: parts.has('master') || parts.has('mastersales'),
         merchant: parts.has('merchant') || parts.has('merchantsales')
     };
+}
+
+function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+    return (
+        <label className="flex items-center gap-2 min-h-[28px]">
+            <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} />
+            <span>{label}</span>
+        </label>
+    );
+}
+
+function DateRange({
+    from,
+    to,
+    onFrom,
+    onTo,
+    hint
+}: {
+    from: string;
+    to: string;
+    onFrom: (value: string) => void;
+    onTo: (value: string) => void;
+    hint: string;
+}) {
+    return (
+        <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-0.5">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground">From</span>
+                    <input type="date" value={from} onChange={e => onFrom(e.target.value)} className="w-full p-1.5 text-xs border rounded-lg font-mono" />
+                </label>
+                <label className="space-y-0.5">
+                    <span className="text-[10px] font-bold uppercase text-muted-foreground">To</span>
+                    <input type="date" value={to} onChange={e => onTo(e.target.value)} className="w-full p-1.5 text-xs border rounded-lg font-mono" />
+                </label>
+            </div>
+            <p className="text-[10px] text-muted-foreground leading-snug">{hint}</p>
+        </div>
+    );
+}
+
+function FilePair({
+    left,
+    right,
+    note,
+    children
+}: {
+    left: React.ReactNode;
+    right: React.ReactNode;
+    note?: string;
+    children?: React.ReactNode;
+}) {
+    return (
+        <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-2">
+                {left}
+                {right}
+            </div>
+            {note && <p className="text-[10px] text-muted-foreground leading-snug">{note}</p>}
+            {children}
+        </div>
+    );
 }
 
 export const OrderFiles: React.FC = () => {
@@ -87,21 +160,48 @@ export const OrderFiles: React.FC = () => {
     const [includeCdi, setIncludeCdi] = useState(kinds ? kinds.cdi : true);
     const [includeReturnXml, setIncludeReturnXml] = useState(kinds ? kinds.returnXml : true);
     const [includeReturnTxt, setIncludeReturnTxt] = useState(kinds ? kinds.returnTxt : true);
+    const [includeReturnCdi, setIncludeReturnCdi] = useState(kinds ? kinds.returnCdi : true);
     const [includeShopTogether, setIncludeShopTogether] = useState(kinds ? kinds.shopTogether : true);
+    const [includeShopTogetherRefund, setIncludeShopTogetherRefund] = useState(kinds ? kinds.shopTogetherRefund : true);
     const [includeCustomerFile, setIncludeCustomerFile] = useState(kinds ? kinds.customer : false);
     const [includeMasterSales, setIncludeMasterSales] = useState(kinds ? kinds.master : true);
     const [includeMerchantSales, setIncludeMerchantSales] = useState(kinds ? kinds.merchant : true);
+    const [txtFromDate, setTxtFromDate] = useState('');
+    const [txtToDate, setTxtToDate] = useState('');
+    const [cdiFromDate, setCdiFromDate] = useState('');
+    const [cdiToDate, setCdiToDate] = useState('');
+    const [masterFromDate, setMasterFromDate] = useState('');
+    const [masterToDate, setMasterToDate] = useState('');
     const [forceGenerate, setForceGenerate] = useState(false);
     const [headless, setHeadless] = useState(false);
     const [hacUrl, setHacUrl] = useState('');
     const [files, setFiles] = useState<HacFilePayload[]>([]);
+    const [history, setHistory] = useState<OrderFileHistoryEntry[]>([]);
+    const [historyCap, setHistoryCap] = useState(100);
+    const [historyCounts, setHistoryCounts] = useState<Record<string, number>>({});
+    const [openHistory, setOpenHistory] = useState<HacFilePayload | null>(null);
     const [output, setOutput] = useState('Enter an order code. Find lists LMS XML/TXT/CDI and builds Master/Merchant sales rows for this order.');
     const [busy, setBusy] = useState(false);
     const autoRan = useRef(false);
 
+    const loadHistory = async () => {
+        try {
+            const result = await listOrderFileHistory();
+            setHistory(result.files || []);
+            setHistoryCap(result.cap || 100);
+            setHistoryCounts(result.counts || {});
+        } catch {
+            /* hub may be down */
+        }
+    };
+
     useEffect(() => {
         setHacUrl(hacFromEnv);
     }, [hacFromEnv]);
+
+    useEffect(() => {
+        void loadHistory();
+    }, []);
 
     useEffect(() => {
         if (queryOrder) {
@@ -113,7 +213,9 @@ export const OrderFiles: React.FC = () => {
             setIncludeCdi(kinds.cdi);
             setIncludeReturnXml(kinds.returnXml);
             setIncludeReturnTxt(kinds.returnTxt);
+            setIncludeReturnCdi(kinds.returnCdi);
             setIncludeShopTogether(kinds.shopTogether);
+            setIncludeShopTogetherRefund(kinds.shopTogetherRefund);
             setIncludeCustomerFile(kinds.customer);
             setIncludeMasterSales(kinds.master);
             setIncludeMerchantSales(kinds.merchant);
@@ -129,10 +231,18 @@ export const OrderFiles: React.FC = () => {
         includeCdi,
         includeReturnXml,
         includeReturnTxt,
+        includeReturnCdi,
         includeShopTogether,
+        includeShopTogetherRefund,
         includeCustomerFile,
         includeMasterSales,
         includeMerchantSales,
+        txtFromDate: txtFromDate || undefined,
+        txtToDate: txtToDate || undefined,
+        cdiFromDate: cdiFromDate || undefined,
+        cdiToDate: cdiToDate || undefined,
+        masterFromDate: masterFromDate || undefined,
+        masterToDate: masterToDate || undefined,
         generateIfMissing: generate,
         forceGenerate: generate && forceGenerate,
         printContent: true,
@@ -143,9 +253,29 @@ export const OrderFiles: React.FC = () => {
 
     const find = async (generate: boolean, overrides: Partial<HacFileRequest> = {}) => {
         const request = payload(generate, overrides);
-        const order = request.orderCode.trim();
-        if (!order) {
-            toast.error('ORDER_CODE required');
+        const order = (request.orderCode || '').trim();
+        const xml = Boolean(request.includeXml || request.includeReturnXml);
+        const txt = Boolean(request.includeTxt || request.includeReturnTxt);
+        const cdi = Boolean(request.includeCdi || request.includeReturnCdi || request.includeShopTogether || request.includeShopTogetherRefund || request.includeCustomerFile);
+        const master = Boolean(request.includeMasterSales || request.includeMerchantSales);
+        if (xml && !order) {
+            toast.error('ORDER_CODE required for XML');
+            return;
+        }
+        if (!order && txt && (!request.txtFromDate || !request.txtToDate)) {
+            toast.error('Set TXT From/To dates, or enter an order code');
+            return;
+        }
+        if (!order && cdi && (!request.cdiFromDate || !request.cdiToDate)) {
+            toast.error('Set CDI From/To dates, or enter an order code');
+            return;
+        }
+        if (!order && master && (!request.masterFromDate || !request.masterToDate)) {
+            toast.error('Set Master/Merchant From/To dates, or enter an order code');
+            return;
+        }
+        if (!xml && !txt && !cdi && !master) {
+            toast.error('Select at least one file type');
             return;
         }
         if (generate && !window.confirm('Generate writes files to S3 and needs HAC commit. Continue?')) {
@@ -154,9 +284,12 @@ export const OrderFiles: React.FC = () => {
         setBusy(true);
         setOutput(generate ? 'Generating missing files on HAC (commit on)…' : 'Finding XML / TXT / CDI / master / merchant sales on HAC…');
         try {
-            sessionStorage.setItem(LAST_LMS_ORDER_KEY, order);
+            if (order) {
+                sessionStorage.setItem(LAST_LMS_ORDER_KEY, order);
+            }
             const result = await runHacFiles(request);
             setFiles(result.files || []);
+            await loadHistory();
             if (result.ok) {
                 setOutput(result.output || 'HAC finished.');
                 toast.success(generate ? 'Generate finished' : 'Find finished', `${(result.files || []).length} file(s)`);
@@ -207,7 +340,9 @@ export const OrderFiles: React.FC = () => {
             includeCdi: false,
             includeReturnXml: false,
             includeReturnTxt: false,
+            includeReturnCdi: false,
             includeShopTogether: false,
+            includeShopTogetherRefund: false,
             includeCustomerFile: false,
             includeMasterSales: false,
             includeMerchantSales: false
@@ -217,7 +352,9 @@ export const OrderFiles: React.FC = () => {
         setIncludeCdi(false);
         setIncludeReturnXml(false);
         setIncludeReturnTxt(false);
+        setIncludeReturnCdi(false);
         setIncludeShopTogether(false);
+        setIncludeShopTogetherRefund(false);
         setIncludeCustomerFile(false);
         setIncludeMasterSales(false);
         setIncludeMerchantSales(false);
@@ -237,7 +374,7 @@ export const OrderFiles: React.FC = () => {
                 </p>
             </div>
 
-            <div className="grid lg:grid-cols-[340px_minmax(0,1fr)] gap-4 items-start">
+            <div className="grid lg:grid-cols-[420px_minmax(0,1fr)] gap-4 items-start">
                 <div className="space-y-4">
                     <section className="border rounded-xl bg-card p-4 space-y-3">
                         <label className="block space-y-1">
@@ -250,20 +387,47 @@ export const OrderFiles: React.FC = () => {
                                         void find(false);
                                     }
                                 }}
-                                placeholder="C2609222004"
+                                placeholder="Required for XML. Optional for date-based TXT / CDI / Master"
                                 className="w-full p-2 text-xs border rounded-lg font-mono"
                             />
                         </label>
-                        <div className="space-y-1 text-xs">
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeXml} onChange={e => setIncludeXml(e.target.checked)} /> XML</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeTxt} onChange={e => setIncludeTxt(e.target.checked)} /> TXT</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeCdi} onChange={e => setIncludeCdi(e.target.checked)} /> CDI</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeReturnXml} onChange={e => setIncludeReturnXml(e.target.checked)} /> Refund XML</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeReturnTxt} onChange={e => setIncludeReturnTxt(e.target.checked)} /> Refund TXT</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeShopTogether} onChange={e => setIncludeShopTogether(e.target.checked)} /> ShopTogether CDI</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeCustomerFile} onChange={e => setIncludeCustomerFile(e.target.checked)} /> Customer CDI</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeMasterSales} onChange={e => setIncludeMasterSales(e.target.checked)} /> Master sales</label>
-                            <label className="flex items-center gap-2"><input type="checkbox" checked={includeMerchantSales} onChange={e => setIncludeMerchantSales(e.target.checked)} /> Merchant sales</label>
+                        <div className="space-y-3 text-xs">
+                            <FilePair
+                                left={<Check label="XML" checked={includeXml} onChange={setIncludeXml} />}
+                                right={<Check label="Refund XML" checked={includeReturnXml} onChange={setIncludeReturnXml} />}
+                                note="No date filter. Lookup is by order / consignment."
+                            />
+                            <FilePair
+                                left={<Check label="TXT" checked={includeTxt} onChange={setIncludeTxt} />}
+                                right={<Check label="Refund TXT" checked={includeReturnTxt} onChange={setIncludeReturnTxt} />}
+                            >
+                                {(includeTxt || includeReturnTxt) && (
+                                    <DateRange from={txtFromDate} to={txtToDate} onFrom={setTxtFromDate} onTo={setTxtToDate} hint="S3 TXT names use YYMMDD. Blank from = consignment date, blank to = +30 days." />
+                                )}
+                            </FilePair>
+                            <div className="space-y-2">
+                                <p className="text-[10px] font-bold uppercase text-muted-foreground">CDI · 4 files · date based</p>
+                                <FilePair
+                                    left={<Check label="ISC sales CDI" checked={includeCdi} onChange={setIncludeCdi} />}
+                                    right={<Check label="ISC refund CDI" checked={includeReturnCdi} onChange={setIncludeReturnCdi} />}
+                                />
+                                <FilePair
+                                    left={<Check label="ShopTogether sales CDI" checked={includeShopTogether} onChange={setIncludeShopTogether} />}
+                                    right={<Check label="ShopTogether refund CDI" checked={includeShopTogetherRefund} onChange={setIncludeShopTogetherRefund} />}
+                                />
+                                <Check label="Customer CDI" checked={includeCustomerFile} onChange={setIncludeCustomerFile} />
+                                {(includeCdi || includeReturnCdi || includeShopTogether || includeShopTogetherRefund || includeCustomerFile) && (
+                                    <DateRange from={cdiFromDate} to={cdiToDate} onFrom={setCdiFromDate} onTo={setCdiToDate} hint="Same as Backoffice dateRangeJob fromDate/toDate. Blank from = consignment created, blank to = now." />
+                                )}
+                            </div>
+                            <FilePair
+                                left={<Check label="Master sales" checked={includeMasterSales} onChange={setIncludeMasterSales} />}
+                                right={<Check label="Merchant sales" checked={includeMerchantSales} onChange={setIncludeMerchantSales} />}
+                            >
+                                {(includeMasterSales || includeMerchantSales) && (
+                                    <DateRange from={masterFromDate} to={masterToDate} onFrom={setMasterFromDate} onTo={setMasterToDate} hint="Same converters as today. Dates filter sales by consignment created and refunds by xmlGeneratedDate. Blank = all rows." />
+                                )}
+                            </FilePair>
                         </div>
                         <label className="block space-y-1">
                             <span className="text-[10px] font-bold uppercase text-muted-foreground">HAC URL</span>
@@ -300,12 +464,38 @@ export const OrderFiles: React.FC = () => {
                         </div>
                     </section>
                     <section className="border rounded-xl bg-card p-4 space-y-2">
-                        <h3 className="text-sm font-bold">Files {files.length ? `(${files.length})` : ''}</h3>
+                        <h3 className="text-sm font-bold">This run {files.length ? `(${files.length})` : ''}</h3>
                         <p className="text-[11px] text-muted-foreground">Click a file. XML, TXT, CDI, and Master/Merchant sales open in a popup.</p>
-                        <div className="max-h-[360px] overflow-auto">
-                            <LmsFileList files={files} empty="None yet. Run Find." />
+                        <div className="max-h-[240px] overflow-auto">
+                            <LmsFileList files={files} empty="None yet. Run Find. Past files stay in History after refresh." />
                         </div>
                     </section>
+                    <OrderFileHistoryPanel
+                        files={history}
+                        cap={historyCap}
+                        counts={historyCounts}
+                        busy={busy}
+                        onOpen={async id => {
+                            try {
+                                const file = await getOrderFileHistory(id);
+                                setOpenHistory(file);
+                            } catch (error) {
+                                toast.error('Could not open file', parseError(error));
+                            }
+                        }}
+                        onDelete={async id => {
+                            await deleteOrderFileHistory(id);
+                            await loadHistory();
+                        }}
+                        onClear={async () => {
+                            if (!window.confirm('Clear all stored order files?')) {
+                                return;
+                            }
+                            await clearOrderFileHistory();
+                            await loadHistory();
+                        }}
+                    />
+                    {openHistory && <LmsFilePopup file={openHistory} onClose={() => setOpenHistory(null)} />}
                 </div>
 
                 <div className="space-y-4">
@@ -323,5 +513,113 @@ export const OrderFiles: React.FC = () => {
                 </div>
             </div>
         </div>
+    );
+};
+
+const BUCKET_LABELS: Record<string, string> = {
+    xml: 'XML',
+    txt: 'TXT',
+    cdi: 'CDI',
+    refundxml: 'Refund XML',
+    refundtxt: 'Refund TXT',
+    refundcdi: 'Return CDI',
+    shoptogether: 'ShopTogether CDI',
+    customer: 'Customer CDI',
+    master: 'Master sales',
+    merchant: 'Merchant sales'
+};
+
+function formatWhen(value?: string) {
+    if (!value) {
+        return '';
+    }
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+        return value;
+    }
+    return date.toLocaleString();
+}
+
+const OrderFileHistoryPanel: React.FC<{
+    files: OrderFileHistoryEntry[];
+    cap: number;
+    counts: Record<string, number>;
+    busy: boolean;
+    onOpen: (id: string) => void;
+    onDelete: (id: string) => void;
+    onClear: () => void;
+}> = ({ files, cap, counts, busy, onOpen, onDelete, onClear }) => {
+    const groups: { runId: string; orderCode: string; createdAt?: string; generate?: boolean; files: OrderFileHistoryEntry[] }[] = [];
+    for (const file of files) {
+        const runId = file.runId || file.id;
+        const last = groups[groups.length - 1];
+        if (last && last.runId === runId) {
+            last.files.push(file);
+        } else {
+            groups.push({
+                runId,
+                orderCode: file.orderCode || '',
+                createdAt: file.createdAt,
+                generate: file.generate,
+                files: [file]
+            });
+        }
+    }
+    const countBits = Object.entries(counts)
+        .filter(([, count]) => count > 0)
+        .map(([bucket, count]) => `${BUCKET_LABELS[bucket] || bucket} ${count}/${cap}`);
+    return (
+        <section className="border rounded-xl bg-card p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold">History {files.length ? `(${files.length})` : ''}</h3>
+                <button
+                    type="button"
+                    disabled={busy || files.length === 0}
+                    onClick={() => onClear()}
+                    className="px-2 py-1 border text-[11px] font-bold rounded-lg disabled:opacity-40"
+                >
+                    Clear
+                </button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+                Stored on the hub with the order number. Refresh keeps them. Each Find/Generate adds a new row.
+                Cap is {cap} per type; the oldest of that type is dropped.
+            </p>
+            {countBits.length > 0 && (
+                <p className="text-[10px] font-mono text-muted-foreground">{countBits.join(' · ')}</p>
+            )}
+            <div className="max-h-[420px] overflow-auto space-y-3">
+                {groups.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No stored files yet. Run Find.</p>
+                ) : groups.map(group => (
+                    <div key={group.runId} className="space-y-1">
+                        <p className="text-[10px] font-bold uppercase text-muted-foreground">
+                            {group.orderCode || 'order'} · {formatWhen(group.createdAt)}
+                            {group.generate ? ' · generate' : ' · find'}
+                        </p>
+                        {group.files.map(file => (
+                            <div key={file.id} className="flex items-stretch gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => onOpen(file.id)}
+                                    className="flex-1 text-left px-2 py-2 rounded-lg border text-[11px] hover:border-primary hover:bg-primary/5"
+                                >
+                                    <span className="font-semibold">{BUCKET_LABELS[file.bucket || ''] || fileHeading(file)}</span>
+                                    <span className="block font-mono truncate mt-0.5">{displayName(file)}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    title="Remove from history"
+                                    onClick={() => onDelete(file.id)}
+                                    className="px-2 border rounded-lg text-muted-foreground hover:text-rose-700"
+                                >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                ))}
+            </div>
+        </section>
     );
 };

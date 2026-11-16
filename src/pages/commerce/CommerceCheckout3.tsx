@@ -403,6 +403,7 @@ export const CommerceCheckout3: React.FC = () => {
             subtitle={zeroPayable
                 ? 'Amount payable is S$0.00. Place order via OCC placeOrder — 2C2P is not used.'
                 : 'If Skytrax is applied, redeemSkyTraxVoucher runs before preparePaymentRequest. respCode 1001 redirects to 2C2P.'}
+            requireLogin={false}
         >
             {busy ? (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 backdrop-blur-sm">

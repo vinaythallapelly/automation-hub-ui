@@ -313,7 +313,7 @@ export const CommerceCart: React.FC = () => {
     };
 
     return (
-        <CommerceFrame hook={hook} title={`Shopping Bags (${bagsTotal})`} subtitle="Three OCC carts: Traveller, Non-traveller, and ShopTogether.">
+        <CommerceFrame hook={hook} title={`Shopping Bags (${bagsTotal})`} subtitle="Three OCC carts: Traveller, Non-traveller, and ShopTogether. Guest OCC carts load with the anonymous token and cartId — CIAM login is not required." requireLogin={false}>
             <div className="space-y-4">
                 <div className="flex items-center justify-between gap-3">
                     <ShopperModeToggle

@@ -360,6 +360,7 @@ export const CommerceCheckout1: React.FC = () => {
             hook={hook}
             title="Checkout 1"
             subtitle="Collection for this cart: flights, then Regular Delivery from getDeliveryOptions (one row per shipping mode). Save and continue goes to payment."
+            requireLogin={false}
             allowNext={canContinue}
             nextBlockedReason={blockedMessage}
         >

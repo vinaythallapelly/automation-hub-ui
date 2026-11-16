@@ -19,13 +19,14 @@ import { CiamLoginCapture } from './pages/CiamLoginCapture';
 // Commerce Operations Pages
 import { CommerceLogin } from './pages/commerce/CommerceLogin';
 import { CommerceSearch } from './pages/commerce/CommerceSearch';
+import { CommerceDeals } from './pages/commerce/CommerceDeals';
 import { CommercePdp } from './pages/commerce/CommercePdp';
 import { CommerceCart } from './pages/commerce/CommerceCart';
 import { CommerceShopTogether } from './pages/commerce/CommerceShopTogether';
 import { CommerceCheckout1 } from './pages/commerce/CommerceCheckout1';
 import { CommerceCheckout2 } from './pages/commerce/CommerceCheckout2';
 import { CommerceCheckout3 } from './pages/commerce/CommerceCheckout3';
-import { CommerceOrders, PaymentCallbackRedirect } from './pages/commerce/CommerceOrders';
+import { CommerceActiveOrders, CommerceOrderHistory, PaymentCallbackRedirect } from './pages/commerce/CommerceOrders';
 import { CommerceOrderConfirmation } from './pages/commerce/CommerceOrderConfirmation';
 import { CommerceOrderDetails } from './pages/commerce/CommerceOrderDetails';
 import { CommerceOrderProcess } from './pages/commerce/CommerceOrderProcess';
@@ -118,8 +119,16 @@ const router = createBrowserRouter([
         element: <CommerceLogin />
       },
       {
+        path: 'commerce/shoptogether',
+        element: <CommerceShopTogether />
+      },
+      {
         path: 'commerce/search',
         element: <CommerceSearch />
+      },
+      {
+        path: 'commerce/deals',
+        element: <CommerceDeals />
       },
       {
         path: 'commerce/pdp',
@@ -128,10 +137,6 @@ const router = createBrowserRouter([
       {
         path: 'commerce/cart',
         element: <CommerceCart />
-      },
-      {
-        path: 'commerce/shoptogether',
-        element: <CommerceShopTogether />
       },
       {
         path: 'commerce/checkout/1',
@@ -147,7 +152,11 @@ const router = createBrowserRouter([
       },
       {
         path: 'orders',
-        element: <CommerceOrders />
+        element: <CommerceActiveOrders />
+      },
+      {
+        path: 'orders/history',
+        element: <CommerceOrderHistory />
       },
       {
         path: 'payment-callback',

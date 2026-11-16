@@ -16,6 +16,7 @@ import {
     money,
     moneyNeg,
     moneyPlus,
+    orderVoucherLines,
     orderTenantDiscountAmount,
     commercePdpPath,
     productCodeOf,
@@ -52,12 +53,22 @@ export function OrderMeta({
     );
 }
 
-export function OrderListCard({ order }: { order: Record<string, unknown> }) {
+export function OrderListCard({
+    order,
+    listPath = '/orders'
+}: {
+    order: Record<string, unknown>;
+    listPath?: string;
+}) {
     const groups = asOrderGroups(order);
     const images = asOrderImages(order);
     const code = String(order.code || '');
     return (
-        <Link to={`/orders/${code}`} className="block border rounded-xl bg-card overflow-hidden hover:border-primary/40">
+        <Link
+            to={`/orders/${code}`}
+            state={{ from: listPath }}
+            className="block border rounded-xl bg-card overflow-hidden hover:border-primary/40"
+        >
             <div className="flex justify-between gap-3 px-4 py-3 bg-muted/30">
                 <div className="text-xs space-y-0.5">
                     <p>Transaction No: <span className="font-semibold font-mono">{code}</span></p>
@@ -382,6 +393,12 @@ function OrderSummary({ order }: { order: Record<string, unknown> }) {
                     <span>{moneyNeg(tenantAmount)}</span>
                 </div>
             )}
+            {orderVoucherLines(order).map(line => (
+                <div key={line.code} className="flex justify-between">
+                    <span>Promo code applied - {line.code}</span>
+                    <span>{line.amount ? moneyNeg(line.amount) : '—'}</span>
+                </div>
+            ))}
             <div className="flex justify-between pt-2">
                 <span>Net Total</span>
                 <span>{money(order.netTotal || order.totalPrice)}</span>

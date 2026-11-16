@@ -238,6 +238,14 @@ export const sharedApiCollections: ApiCollection[] = [
                 userId: '{{userId}}',
                 cartId: '{{cartId}}'
             })),
+            req('9. Orders', 'List active orders', 'POST', '/api/commerce/active-orders', occJson({
+                env: '{{env}}',
+                token: '{{token}}',
+                channel: '{{channel}}',
+                lang: '{{lang}}',
+                userId: '{{userId}}',
+                fields: '{{fields}}'
+            })),
             req('9. Orders', 'List orders', 'POST', '/api/commerce/orders', occJson({
                 env: '{{env}}',
                 token: '{{token}}',
