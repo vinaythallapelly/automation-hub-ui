@@ -55,7 +55,6 @@ export async function runTestSuite(
   publicDir: string
 ) {
   const startedAt = new Date().toISOString();
-  console.log(`Starting real Playwright test execution for Run ID: ${runId}`);
 
   // Create artifacts folder structure
   const screenshotsDir = path.join(publicDir, 'artifacts', 'screenshots');
@@ -544,7 +543,6 @@ export async function runTestSuite(
   } finally {
     if (context) await context.close().catch(() => {});
     if (browser) await browser.close().catch(() => {});
-    console.log(`Teardown complete for Run ID: ${runId}`);
   }
 }
 

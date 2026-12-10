@@ -10,7 +10,9 @@ import {
     fileChannel,
     fileFormat,
     fileHeading,
+    isS3Uri,
     parseCsv,
+    s3Trail,
     prettyXml,
     txtFieldDoc,
     xmlFieldDoc
@@ -88,6 +90,9 @@ export function LmsFileList({ files, empty }: { files: HacFilePayload[]; empty?:
                                         {file.truncated && <span className="text-amber-700">truncated</span>}
                                     </span>
                                     <span className="block font-mono truncate mt-0.5">{displayName(file)}</span>
+                                    {s3Trail(file) ? (
+                                        <span className="block text-[10px] font-mono text-muted-foreground truncate mt-0.5">{s3Trail(file)}</span>
+                                    ) : null}
                                 </button>
                             ))}
                         </div>
@@ -96,6 +101,27 @@ export function LmsFileList({ files, empty }: { files: HacFilePayload[]; empty?:
             </div>
             {open && <LmsFilePopup file={open} onClose={() => setOpen(null)} />}
         </>
+    );
+}
+
+export function S3Details({ file }: { file: HacFilePayload }) {
+    if (!isS3Uri(file) && !file.s3) {
+        return null;
+    }
+    if (String(file.s3 || '').startsWith('generated://')) {
+        return <p className="text-[10px] text-muted-foreground">Not on S3 — generated in HAC for this run.</p>;
+    }
+    const trail = s3Trail(file);
+    return (
+        <div className="text-[10px] font-mono text-muted-foreground space-y-0.5 break-all">
+            {trail && <p>{trail}</p>}
+            {file.s3Bucket && <p>bucket: {file.s3Bucket}</p>}
+            {file.s3Folder && <p>folder: {file.s3Folder}</p>}
+            {file.s3Key && <p>key: {file.s3Key}</p>}
+            {file.s3Endpoint && <p>endpoint: {file.s3Endpoint}</p>}
+            {file.s3 && <p>{file.s3}</p>}
+            {file.env && <p>env: {file.env} (Hybris config for this env; next Find refreshes it)</p>}
+        </div>
     );
 }
 
@@ -142,7 +168,7 @@ export function LmsFilePopup({ file, onClose }: { file: HacFilePayload; onClose:
                             <p className="text-sm font-bold">{fileHeading(file)}</p>
                         </div>
                         <p className="text-[11px] font-mono break-all">{displayName(file)}</p>
-                        {file.s3 && <p className="text-[10px] font-mono text-muted-foreground break-all">{file.s3}</p>}
+                        <S3Details file={file} />
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                         {file.content && (

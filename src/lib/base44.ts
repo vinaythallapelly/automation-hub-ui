@@ -529,28 +529,19 @@ const defaultAuditLogs: AuditLog[] = [
   }
 ];
 
-const defaultNotifications: Notification[] = [
-  {
-    id: 'notif-1',
-    title: 'Test Suite Failure Alert',
-    message: 'Identity API Validation Suite failed in Development. Response renew API returned 500 error.',
-    type: 'error',
-    is_read: false,
-    link: '/automation/runs',
-    target_user: 'all',
-    created_at: new Date(Date.now() - 1800000).toISOString()
-  },
-  {
-    id: 'notif-2',
-    title: 'SAP Import Completed',
-    message: 'SAP ImpEx Manager successfully executed price rows updates. 3 rows updated.',
-    type: 'success',
-    is_read: false,
-    link: '/sap/files',
-    target_user: 'all',
-    created_at: new Date(Date.now() - 3600000 * 3).toISOString()
-  }
-];
+const defaultNotifications: Notification[] = [];
+
+const DEMO_NOTIFICATION_TITLES = new Set([
+  'Test Suite Failure Alert',
+  'SAP Import Completed'
+]);
+
+const withoutDemoNotifications = <T,>(items: T[]): T[] => {
+  return items.filter((item) => {
+    const title = (item as { title?: string }).title;
+    return !title || !DEMO_NOTIFICATION_TITLES.has(title);
+  });
+};
 
 const defaultUsers: User[] = [
   {
@@ -590,6 +581,13 @@ const getDB = <T>(key: string, seed: T[]): T[] => {
     const parsed = JSON.parse(data) as T[];
     if (key === 'apiCollections') {
       return mergeSharedApiCollections(parsed as unknown as ApiCollection[]) as T[];
+    }
+    if (key === 'notifications') {
+      const cleaned = withoutDemoNotifications(parsed);
+      if (cleaned.length !== parsed.length) {
+        localStorage.setItem(`b44_${key}`, JSON.stringify(cleaned));
+      }
+      return cleaned;
     }
     return parsed;
   } catch (e) {

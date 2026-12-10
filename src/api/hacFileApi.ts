@@ -4,6 +4,11 @@ export type HacFilePayload = {
     kind: string;
     name: string;
     s3: string;
+    s3Bucket?: string;
+    s3Folder?: string;
+    s3Key?: string;
+    s3Endpoint?: string;
+    env?: string;
     truncated?: boolean;
     existsOnS3?: boolean;
     content?: string;

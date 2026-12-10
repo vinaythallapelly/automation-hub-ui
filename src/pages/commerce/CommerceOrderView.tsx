@@ -13,10 +13,12 @@ import {
     formatOrderAddress,
     formatOrderDate,
     hasOrderCancellation,
+    appliedVouchers,
     money,
     moneyNeg,
     moneyPlus,
     orderVoucherLines,
+    voucherCodeOf,
     orderTenantDiscountAmount,
     commercePdpPath,
     productCodeOf,
@@ -365,6 +367,42 @@ function RefundTotal({ order }: { order: Record<string, unknown> }) {
     );
 }
 
+function OrderDiscountLines({ order }: { order: Record<string, unknown> }) {
+    const wallet = order.voucherDiscounts;
+    const other = order.nonVoucherDiscounts;
+    const hasLumps = Math.abs(priceValue(wallet)) > 0 || Math.abs(priceValue(other)) > 0;
+    if (!hasLumps) {
+        return (
+            <>
+                {orderVoucherLines(order).map(line => (
+                    <div key={line.code} className="flex justify-between">
+                        <span>Promo code applied - {line.code}</span>
+                        <span>{line.amount ? moneyNeg(line.amount) : '—'}</span>
+                    </div>
+                ))}
+            </>
+        );
+    }
+    const codes = appliedVouchers(order).map(voucherCodeOf).filter(Boolean);
+    const promoLabel = codes.length ? `Promo code applied - ${codes.join(', ')}` : 'Promo code applied';
+    return (
+        <>
+            {Math.abs(priceValue(wallet)) > 0 && (
+                <div className="flex justify-between">
+                    <span>Vouchers applied</span>
+                    <span>{moneyNeg(wallet)}</span>
+                </div>
+            )}
+            {Math.abs(priceValue(other)) > 0 && (
+                <div className="flex justify-between">
+                    <span>{promoLabel}</span>
+                    <span>{moneyNeg(other)}</span>
+                </div>
+            )}
+        </>
+    );
+}
+
 function OrderSummary({ order }: { order: Record<string, unknown> }) {
     const remaining = Number(order.totalUnitCount || 0);
     const sku = remaining || Number(order.orderTotalSkuCount || order.totalItems || 0);
@@ -393,12 +431,7 @@ function OrderSummary({ order }: { order: Record<string, unknown> }) {
                     <span>{moneyNeg(tenantAmount)}</span>
                 </div>
             )}
-            {orderVoucherLines(order).map(line => (
-                <div key={line.code} className="flex justify-between">
-                    <span>Promo code applied - {line.code}</span>
-                    <span>{line.amount ? moneyNeg(line.amount) : '—'}</span>
-                </div>
-            ))}
+            <OrderDiscountLines order={order} />
             <div className="flex justify-between pt-2">
                 <span>Net Total</span>
                 <span>{money(order.netTotal || order.totalPrice)}</span>

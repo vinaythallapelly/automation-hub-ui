@@ -162,9 +162,6 @@ app.post('/api/runs', (req, res) => {
   // Run the Playwright execution asynchronously in the background (Non-blocking!)
   // This allows concurrent runs to execute in parallel contexts!
   runTestSuite(runId, suiteId, environmentId, DB_PATH, PUBLIC_DIR)
-    .then(() => {
-      console.log(`Async execution of Run ${runId} finished successfully.`);
-    })
     .catch((err) => {
       console.error(`Async execution of Run ${runId} encountered an error:`, err);
     });
@@ -192,9 +189,5 @@ app.get('/artifacts/logs/:filename', (req, res) => {
 
 // App Startup
 app.listen(PORT, () => {
-  console.log(`==================================================`);
-  console.log(`🚀 Automation Backend Server listening on port ${PORT}`);
-  console.log(`📁 Static files folder served from: ${PUBLIC_DIR}`);
-  console.log(`🔗 Sandbox storefront page: http://localhost:${PORT}/sandbox.html`);
-  console.log(`==================================================`);
+  console.log(`Automation backend listening on port ${PORT}`);
 });

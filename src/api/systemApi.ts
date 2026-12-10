@@ -18,6 +18,7 @@ type HubEnvironment = {
 
 export type HubEnvironmentCard = Environment & {
     hac_url?: string;
+    backoffice_url?: string;
     commerce_url?: string;
     custom?: boolean;
 };
@@ -34,6 +35,7 @@ export async function getEnvironments(): Promise<HubEnvironmentCard[]> {
         description: item.description || '',
         is_active: item.active !== false,
         hac_url: item.hacUrl,
+        backoffice_url: item.backofficeUrl,
         commerce_url: item.commerceUrl,
         wechatEnabled: item.wechatEnabled === true,
         custom: item.custom === true
@@ -70,6 +72,7 @@ export async function saveEnvironment(id: string, payload: {
         description: item.description || '',
         is_active: item.active !== false,
         hac_url: item.hacUrl,
+        backoffice_url: item.backofficeUrl,
         commerce_url: item.commerceUrl,
         wechatEnabled: item.wechatEnabled === true,
         custom: item.custom === true
@@ -99,6 +102,7 @@ export async function createEnvironment(payload: {
         description: item.description || '',
         is_active: item.active !== false,
         hac_url: item.hacUrl,
+        backoffice_url: item.backofficeUrl,
         commerce_url: item.commerceUrl,
         wechatEnabled: item.wechatEnabled === true,
         custom: item.custom === true

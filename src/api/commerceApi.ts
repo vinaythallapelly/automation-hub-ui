@@ -351,6 +351,84 @@ export type SearchFacet = {
     values?: FacetValue[];
 };
 
+const COUPON_MESSAGES_EN: Record<string, string> = {
+    'cag.coupon.invalid': 'Sorry, this promo code is invalid.',
+    'cag.coupon.expired': 'Sorry, this promo code is expired.',
+    'cag.coupon.not.applicable.cart': 'Sorry, this promo code is not applicable to cart.',
+    'cag.coupon.not.available': 'Sorry, this promo code is not available.',
+    'coupon.invalid.code.provided': 'Sorry, this promo code is invalid.',
+    'cag.coupon.not.active.expired': 'Sorry, this promo code is expired.',
+    'cag.coupon.already.redeemed': 'This voucher is fully redeemed.',
+    'cag.coupon.user.already.redeemed': 'You have already redeemed this voucher.',
+    'cag.coupon.carttotalmin.amount.not.applicable': 'Spend ${amount} more to enjoy this voucher.',
+    'cag.coupon.offer.min.amount.not.applicable': 'Spend ${amount} more on the offer to enjoy this voucher.',
+    'cag.coupon.product.min.amount.not.applicable': 'Spend ${amount} more on the product to enjoy this voucher.',
+    'cag.coupon.journeytype.min.amount.not.applicable': 'Spend ${amount} more on this journey to enjoy this voucher.',
+    'cag.coupon.category.min.amount.not.applicable': 'Spend ${amount} more in this category to enjoy this voucher.',
+    'cag.coupon.categories.not.applicable': 'This voucher is not applicable to items in your cart.',
+    'cag.coupon.shop.not.applicable': 'This voucher is not applicable to shops in your cart.',
+    'cag.coupon.brand.not.applicable': 'This voucher is not applicable to brands in your cart.',
+    'cag.coupon.users.not.applicable': 'This voucher is not applicable to your account.',
+    'cag.coupon.other.already.applied': 'Another promo code is already applied.',
+    'cag.coupon.first.order': 'This voucher is only for a first order.',
+    'cag.coupon.fully.redeemed.per.day': 'This voucher is fully redeemed for today.',
+    'cag.coupon.signed.in': 'Sign in to use this voucher.',
+    'cag.coupon.phone.not.verified': 'Verify your phone number to use this voucher.',
+    'cag.coupon.product.exclusive.promo': 'This voucher cannot be combined with the current promotion.',
+    'cag.payment.not.applicable': 'This voucher is not valid for the selected payment method.',
+    'cag.payment.bin.not.applicable': 'This voucher is not valid for this card.',
+    'cag.coupon.checkout.error.msg': 'This voucher is not valid for the current checkout.',
+    'cag.coupon.gec.error.msg': 'This voucher is not valid for this checkout type.'
+};
+
+export function couponParamsOf(raw: unknown): Record<string, string> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return {};
+    }
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+        const text = dealText(value);
+        if (text) {
+            out[key] = text;
+        }
+    }
+    return out;
+}
+
+export function formatCouponMessage(message?: string, params: Record<string, string> = {}): string {
+    const key = (message || '').trim();
+    if (!key) {
+        return '';
+    }
+    const template = COUPON_MESSAGES_EN[key] || (key.includes('.') ? key : key);
+    return template.replace(/\$\{(\w+)\}|\{(\w+)\}/g, (_, a: string, b: string) => {
+        const name = a || b;
+        return params[name] || params[name.toLowerCase()] || '';
+    }).replace(/\s+/g, ' ').trim();
+}
+
+export function isCouponApplyRace(message?: string): boolean {
+    const key = (message || '').toLowerCase();
+    return key.includes('expired')
+        || key.includes('already.redeemed')
+        || key.includes('fully.redeemed')
+        || key.includes('not.available')
+        || key.includes('invalid');
+}
+
+export function parseCouponError(error: unknown): { message: string; params: Record<string, string>; display: string } {
+    const raw = error instanceof Error ? error.message : String(error);
+    try {
+        const json = JSON.parse(raw) as Record<string, unknown>;
+        const first = Array.isArray(json.errors) ? json.errors[0] as Record<string, unknown> | undefined : json;
+        const message = dealText(first?.message ?? json.message ?? json.error);
+        const params = couponParamsOf(first?.params ?? json.params);
+        return { message, params, display: formatCouponMessage(message, params) || message || raw.slice(0, 400) };
+    } catch {
+        return { message: raw, params: {}, display: raw.slice(0, 400) };
+    }
+}
+
 export function parseCommerceError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error);
     if (raw.includes('CHECKOUT_ERR_001')) {
@@ -361,6 +439,10 @@ export function parseCommerceError(error: unknown): string {
     }
     if (/invalid_token|Malformed token|Invalid access token/i.test(raw)) {
         return 'OCC session expired. Click CIAM login in the header, then search again.';
+    }
+    const coupon = parseCouponError(error);
+    if (coupon.display && coupon.display !== raw) {
+        return coupon.display;
     }
     try {
         const json = JSON.parse(raw);
@@ -453,6 +535,24 @@ export const commerceSessionFromToken = (env: string, token: string, channel = r
         lang: readHubCommerceLang()
     });
 
+/** Place-order style: Playwright fills CIAM email/password and returns an OCC user session. */
+export const commerceCiamPlaywrightLogin = (body: {
+    env: string;
+    email: string;
+    password?: string;
+    channel?: string;
+    headless?: boolean;
+}) =>
+    post<CommerceSession>('/api/commerce/ciam-playwright-login', {
+        env: body.env,
+        email: body.email,
+        password: body.password,
+        channel: body.channel || readHubCommerceChannel(body.env),
+        headless: body.headless !== false,
+        fields: loadOccFields(),
+        lang: readHubCommerceLang()
+    });
+
 export const commerceSearch = (session: CommerceSession, query: string, currentPage = 0, pageSize = 48, fields = loadOccFields()) =>
     post<Record<string, unknown>>('/api/commerce/search', sessionBody(session, {
         query: normalizeOccSearchQuery(query),
@@ -480,7 +580,12 @@ export type DealCard = {
     applied?: boolean;
     applicable?: boolean;
     unlockMessage?: string;
+    /** OCC restriction key, same as apply voucher Error.message. */
+    errorMessage?: string;
+    /** OCC restriction params, same as apply voucher Error.params. */
+    errorParams?: Record<string, string>;
     expiresLabel?: string;
+    fullyRedeemed?: boolean;
 };
 
 export type VoucherDealSection = {
@@ -581,7 +686,7 @@ function asDealCard(raw: unknown, fallbackGroup: DealCard['group'], index: numbe
     const validUntil = formatDealDate(
         dealText(row.validityEndDate ?? row.validUntil ?? row.validTill ?? row.expiryDate ?? row.endDate ?? row.validTo)
     );
-    const terms = dealText(row.terms ?? row.tnc ?? row.termsAndConditions ?? row.legal);
+    const terms = dealText(row.terms ?? row.tcDescription ?? row.tnc ?? row.termsAndConditions ?? row.legal ?? row.tcUrl);
     const badge = dealText(row.badge ?? row.label ?? row.tag ?? row.ribbon ?? row.merchantName ?? row.brandName);
     const nestedVoucher = row.voucher && typeof row.voucher === 'object' ? row.voucher as Record<string, unknown> : {};
     const nestedCoupon = row.coupon && typeof row.coupon === 'object' ? row.coupon as Record<string, unknown> : {};
@@ -608,10 +713,21 @@ function asDealCard(raw: unknown, fallbackGroup: DealCard['group'], index: numbe
         || row.notApplicable === true
         || row.eligible === false
         || status === 'notapplicable'
-        || status === 'not_available';
-    const remaining = dealText(row.remainingAmount ?? row.shortfall ?? row.amountToUnlock ?? row.addMore);
-    const unlockMessage = dealText(row.unlockMessage ?? row.notApplicableReason ?? row.ineligibleReason ?? row.message)
-        || (remaining ? `Add ${remaining.startsWith('$') || remaining.startsWith('S$') ? remaining : `$${remaining}`} more to unlock this discount` : '');
+        || status === 'not_available'
+        || status === 'fullyredeemed';
+    const errorParams = couponParamsOf(row.params);
+    const remaining = dealText(row.remainingAmount ?? row.shortfall ?? errorParams.shortfall ?? errorParams.amount ?? row.amountToUnlock ?? row.addMore);
+    const errorMessage = dealText(row.message ?? row.unlockMessage ?? row.notApplicableReason ?? row.ineligibleReason);
+    const fullyRedeemed = status === 'fullyredeemed'
+        || errorMessage.toLowerCase().includes('already.redeemed')
+        || errorMessage.toLowerCase().includes('fully.redeemed');
+    const formatted = formatCouponMessage(errorMessage, errorParams);
+    const shortfallText = remaining
+        ? `Spend ${remaining.startsWith('$') || remaining.startsWith('S$') ? remaining : `$${remaining}`} more to enjoy this voucher.`
+        : '';
+    const unlockMessage = fullyRedeemed
+        ? (formatted || 'This voucher is fully redeemed.')
+        : (formatted || shortfallText || errorMessage);
     if (!title && !subtitle && !voucherCode) {
         return null;
     }
@@ -626,10 +742,13 @@ function asDealCard(raw: unknown, fallbackGroup: DealCard['group'], index: numbe
         voucherCode: voucherCode || undefined,
         kind: kindRaw.includes('offer') ? 'offer' : 'voucher',
         useIn: dealText(row.useIn ?? row.usageWindow ?? row.validFor) || undefined,
-        shopNowUrl: dealText(row.shopUrl ?? row.shopNow ?? row.shopNowUrl ?? row.url ?? row.redirectUrl ?? row.link ?? row.ctaUrl) || undefined,
+        shopNowUrl: dealText(row.dealsUrl ?? row.useNowUrl ?? row.shopUrl ?? row.shopNow ?? row.shopNowUrl ?? row.url ?? row.redirectUrl ?? row.link ?? row.ctaUrl) || undefined,
         applied,
         applicable: applied ? false : !locked,
         unlockMessage: unlockMessage || undefined,
+        errorMessage: errorMessage || undefined,
+        errorParams: Object.keys(errorParams).length ? errorParams : undefined,
+        fullyRedeemed,
         expiresLabel: dealText(row.expiresIn ?? row.expiryCountdown ?? row.remainingTime ?? row.useIn) || undefined
     };
 }
@@ -776,6 +895,19 @@ function voucherBuckets(payload: unknown): Record<string, unknown>[] {
     return [];
 }
 
+function flatCards(vouchers: unknown, kind: 'applied' | 'available' | 'locked'): DealCard[] {
+    return cardsAt(vouchers).map(item => ({
+        ...item,
+        applied: kind === 'applied' || item.applied,
+        applicable: kind === 'available'
+    }));
+}
+
+function flatSection(vouchers: unknown, title: string, kind: 'applied' | 'available' | 'locked'): VoucherDealSection[] {
+    const items = flatCards(vouchers, kind);
+    return items.length ? [{ title, items }] : [];
+}
+
 function sectionsFromOccTabs(tabs: unknown, kind: 'applied' | 'available' | 'locked'): VoucherDealSection[] {
     if (!Array.isArray(tabs)) {
         return [];
@@ -806,11 +938,14 @@ export function asVoucherDeals(payload: unknown): VoucherDealsBoard {
             saved = saved || dealText(bucket.savedAmount ?? bucket.totalSaved ?? bucket.youHaveSaved ?? bucket.saved);
             const name = dealText(bucket.tabName ?? bucket.name ?? bucket.code).toUpperCase().replace(/[\s-]+/g, '_');
             if (name.includes('NOT_AVAILABLE') || name.includes('UNAVAILABLE') || name === 'NOTAVAILABLE') {
-                notApplicable.push(...sectionsFromOccTabs(bucket.tabs, 'locked'));
+                const tabbed = sectionsFromOccTabs(bucket.tabs, 'locked');
+                notApplicable.push(...(tabbed.length ? tabbed : flatSection(bucket.vouchers, 'Not available', 'locked')));
             } else if (name.includes('APPLIED')) {
-                applied.push(...sectionsFromOccTabs(bucket.tabs, 'applied').flatMap(section => section.items));
+                const flat = flatCards(bucket.vouchers, 'applied');
+                applied.push(...(flat.length ? flat : sectionsFromOccTabs(bucket.tabs, 'applied').flatMap(section => section.items)));
             } else if (name.includes('AVAILABLE')) {
-                available.push(...sectionsFromOccTabs(bucket.tabs, 'available'));
+                const flat = flatSection(bucket.vouchers, 'Available', 'available');
+                available.push(...(flat.length ? flat : sectionsFromOccTabs(bucket.tabs, 'available')));
             }
         }
         return { saved, applied, available, notApplicable, pagination: firstOccPagination(payload, buckets) };
@@ -1182,11 +1317,17 @@ export const commerceVoucherDeals = (
         pageSize: clampVoucherDealsPageSize(pageSize)
     }));
 
-export const commerceApplyVoucher = (session: CommerceSession, voucherId: string) =>
-    post<Record<string, unknown>>('/api/commerce/carts/vouchers', sessionBody(session, { voucherId }));
+export const commerceApplyVoucher = (session: CommerceSession, voucherId: string, voucherWallet = false) =>
+    post<Record<string, unknown>>('/api/commerce/carts/vouchers', sessionBody(session, {
+        voucherId,
+        ...(voucherWallet ? { voucherWallet: true } : {})
+    }));
 
-export const commerceDeleteVoucher = (session: CommerceSession, voucherId: string) =>
-    post<Record<string, unknown>>('/api/commerce/carts/vouchers/remove', sessionBody(session, { voucherId }));
+export const commerceDeleteVoucher = (session: CommerceSession, voucherId: string, voucherWallet = false) =>
+    post<Record<string, unknown>>('/api/commerce/carts/vouchers/remove', sessionBody(session, {
+        voucherId,
+        ...(voucherWallet ? { voucherWallet: true } : {})
+    }));
 
 export const commerceRewardDetails = (session: CommerceSession) =>
     post<RewardDetails>('/api/commerce/carts/rewards', sessionBody(session));

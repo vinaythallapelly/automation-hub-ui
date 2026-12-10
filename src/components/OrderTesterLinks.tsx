@@ -7,6 +7,7 @@ import { orderProcessPath } from '../api/hacConsignmentProcessApi';
 import { returnProcessPath } from '../api/hacReturnProcessApi';
 import { mwCancelPath } from '../api/commerceApi';
 import { orderDocumentsPath } from '../api/orderDocumentsApi';
+import { promoNotifyPath } from '../api/promoNotifyApi';
 
 export const OrderTesterLinks: React.FC<{
     orderCode?: string;
@@ -50,6 +51,9 @@ export const OrderTesterLinks: React.FC<{
             </Link>
             <Link to={`/sap/emails?order=${encodeURIComponent(code)}`} className={linkClass}>
                 Trigger emails
+            </Link>
+            <Link to={promoNotifyPath(code)} className={linkClass}>
+                Promo emails
             </Link>
             <Link to={orderDocumentsPath(code)} className={linkClass}>
                 Order documents

@@ -87,7 +87,6 @@ export const TestSuites: React.FC = () => {
 
   const handleCreateSuite = (e: React.FormEvent) => {
       e.preventDefault();
-      console.log("Create Suite coming soon");
   };
 
   const getModuleBadgeColor = (moduleName: string) => {
@@ -145,6 +144,39 @@ export const TestSuites: React.FC = () => {
           </div>
       ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+
+              {(selectedModule === 'all' || selectedModule === 'commerce' || selectedModule === 'sap') && (
+                  <div className="rounded-xl border-2 border-primary/40 bg-card p-6 space-y-4">
+                      <div className="flex items-center justify-between">
+                          <span className="text-xs px-2 py-1 rounded border bg-emerald-500/10 text-emerald-600 border-emerald-500/25">
+                              commerce · group-a
+                          </span>
+                          <span className="text-xs text-muted-foreground">6 Steps</span>
+                      </div>
+                      <div>
+                          <h3 className="font-bold text-lg">Group A Promo Label Tester</h3>
+                          <p className="text-sm text-muted-foreground mt-2">
+                              Multi-select Group A labels → create/index → OCC PLP/PDP/cart asserts.
+                              Env HAC/OCC/backoffice/storefront URLs with Hub UI fallback.
+                          </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                          {['labels', 'solr-index', 'plp', 'pdp', 'cart'].map(tag => (
+                              <span key={tag} className="text-[10px] px-2 py-1 rounded border">{tag}</span>
+                          ))}
+                      </div>
+                      <div className="border-t pt-4 flex justify-end">
+                          <button
+                              type="button"
+                              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground"
+                              onClick={() => navigate('/automation/promo-label-tester')}
+                          >
+                              <Play className="w-4 h-4" />
+                              Open suite
+                          </button>
+                      </div>
+                  </div>
+              )}
 
               {filteredSuites.map((suite: any) => (
 

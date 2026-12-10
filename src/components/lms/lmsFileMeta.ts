@@ -14,6 +14,28 @@ export function fileBlob(file: HacFilePayload): string {
     return `${file.kind || ''} ${file.name || ''} ${file.s3 || ''}`.toUpperCase();
 }
 
+export function isS3Uri(file: HacFilePayload): boolean {
+    return String(file.s3 || '').startsWith('s3://') || Boolean(file.s3Bucket);
+}
+
+export function s3Trail(file: HacFilePayload): string {
+    const bucket = file.s3Bucket || '';
+    const folder = file.s3Folder || '';
+    const key = file.s3Key || '';
+    const name = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : (key || file.name || '');
+    if (bucket && folder) {
+        return `${bucket} → ${folder}${name && !folder.endsWith(name) ? ` → ${name}` : ''}`;
+    }
+    if (bucket && key) {
+        return `${bucket} → ${key}`;
+    }
+    const s3 = file.s3 || '';
+    if (s3.startsWith('s3://')) {
+        return s3.slice('s3://'.length).split('/').filter(Boolean).join(' → ');
+    }
+    return '';
+}
+
 export function fileChannel(file: HacFilePayload): FileChannel {
     const blob = fileBlob(file);
     if (blob.includes('MERCHANT_SALES') || blob.includes('MERCHANT SALES')) {
@@ -53,7 +75,7 @@ export function formatLabel(format: FileFormat): string {
 }
 
 export function displayName(file: HacFilePayload): string {
-    const raw = (file.name || '').replace(/\s+/g, ' ').trim();
+    const raw = (file.name || '').replace(/%20/g, ' ').replace(/\s+/g, ' ').trim();
     if (raw && raw.length <= 120 && !raw.includes('###') && !/truncated=/i.test(raw)) {
         return raw;
     }
@@ -111,6 +133,10 @@ export function catalogFiles(files: HacFilePayload[]): HacFilePayload[] {
             kind: group[0].kind || 'CDI',
             name: group.map(displayName).filter((name, index, all) => all.indexOf(name) === index).join(' + ') || 'CDI report',
             s3: group.map(file => file.s3).filter(Boolean).join(' | '),
+            s3Bucket: group.find(file => file.s3Bucket)?.s3Bucket,
+            s3Folder: group.find(file => file.s3Folder)?.s3Folder,
+            s3Key: group.map(file => file.s3Key).filter(Boolean).join(' | '),
+            s3Endpoint: group.find(file => file.s3Endpoint)?.s3Endpoint,
             truncated: group.some(file => file.truncated),
             existsOnS3: group.some(file => file.existsOnS3),
             content: mergeCdi(group),

@@ -3,7 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { 
     Ban, LayoutDashboard, PlaySquare, History, Calendar, MonitorPlay, 
   ShoppingCart, LogIn, Search, Package, MapPin, Save, CreditCard, Receipt, Workflow, RotateCcw,
-  Mail, Files, Cloud, FlaskConical,
+  Mail, Files, Cloud, FlaskConical, BadgePercent,
   FolderGit2, Activity, ShieldAlert, Tag, ClipboardList,
   Image, Video, FileJson, FileText, FileSpreadsheet,
   Network, Users2, ToggleLeft, Settings2, ShieldCheck, ClipboardCheck, Table2,
@@ -68,6 +68,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
       title: 'SAP Utilities',
       items: [
         { label: 'Trigger Emails', path: '/sap/emails', icon: Mail },
+        { label: 'Promo emails & slips', path: '/sap/promo-notify', icon: BadgePercent },
+        { label: 'Create Promotion', path: '/sap/create-promotion', icon: BadgePercent },
+        { label: 'Promo Maker–Checker', path: '/sap/promotion-approval', icon: ClipboardCheck },
         { label: 'Order Documents', path: '/sap/documents', icon: FileText },
         { label: 'Order Files', path: '/sap/files', icon: Files },
         { label: 'Order Inspector', path: '/sap/inspector', icon: Search },
@@ -114,6 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
       title: 'Automation',
       items: [
         { label: 'Test Suites', path: '/automation/suites', icon: PlaySquare },
+        { label: 'Promo Label Tester', path: '/automation/promo-label-tester', icon: BadgePercent },
         { label: 'Runs History', path: '/automation/runs', icon: History },
         { label: 'Scheduler', path: '/automation/scheduler', icon: Calendar },
         { label: 'Queue Monitor', path: '/automation/queue', icon: MonitorPlay }

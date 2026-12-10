@@ -131,9 +131,16 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
             <div className="border rounded-xl bg-card p-4 space-y-3">
             <h3 className="text-sm font-bold">Order Summary</h3>
             <SummaryRow label={`Subtotal (${items} Item(s))`} value={money(cart?.subTotal || cart?.totalPrice)} />
-            {vouchers.map(voucher => {
+            {Math.abs(priceValue(cart?.voucherDiscounts)) > 0 && (
+                <SummaryRow label="Vouchers applied" value={moneyNeg(cart?.voucherDiscounts)} />
+            )}
+            {vouchers.map((voucher, index) => {
                 const voucherId = voucherCodeOf(voucher);
-                const discount = voucherDiscount(voucher, cart);
+                const promoAmount = cart?.nonVoucherDiscounts;
+                const lumpsPresent = cart?.voucherDiscounts != null || cart?.nonVoucherDiscounts != null;
+                const discount = lumpsPresent
+                    ? (index === 0 && Math.abs(priceValue(promoAmount)) > 0 ? promoAmount : undefined)
+                    : voucherDiscount(voucher, cart);
                 return (
                     <div key={voucherId || 'promo'} className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
@@ -151,6 +158,9 @@ export const CartOrderSummary: React.FC<SummaryProps> = ({
                     </div>
                 );
             })}
+            {vouchers.length === 0 && Math.abs(priceValue(cart?.nonVoucherDiscounts)) > 0 && (
+                <SummaryRow label="Promo code applied" value={moneyNeg(cart?.nonVoucherDiscounts)} />
+            )}
             <SummaryRow label={totalLabel} value={money(total)} />
             <SummaryRow label="Shipping fee" value={shippingAmount > 0 ? money(shipping) : 'S$0.00'} />
             {showShippingNote && shippingAmount <= 0 && (

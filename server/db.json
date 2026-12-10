@@ -229,18 +229,7 @@
       "created_at": "2026-05-28T16:00:00.000Z"
     }
   ],
-  "notifications": [
-    {
-      "id": "notif-1",
-      "title": "SAP Import Completed",
-      "message": "SAP ImpEx Manager successfully executed price rows updates. 3 rows updated.",
-      "type": "success",
-      "is_read": false,
-      "link": "/sap/impex",
-      "target_user": "all",
-      "created_at": "2026-05-28T14:00:00.000Z"
-    }
-  ],
+  "notifications": [],
   "users": [
     {
       "id": "user-1",

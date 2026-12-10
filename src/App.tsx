@@ -9,6 +9,7 @@ import { Dashboard } from './pages/Dashboard';
 
 // Automation Pages
 import { TestSuites } from './pages/automation/TestSuites';
+import { PromoLabelTester } from './pages/automation/PromoLabelTester';
 import { RunsHistory } from './pages/automation/RunsHistory';
 import { Scheduler } from './pages/automation/Scheduler';
 import { QueueMonitor } from './pages/automation/QueueMonitor';
@@ -37,6 +38,9 @@ import { MwCancellation } from './pages/commerce/MwCancellation';
 
 // SAP Utilities Pages
 import { TriggerEmails } from './pages/sap/TriggerEmails';
+import { PromoNotify } from './pages/sap/PromoNotify';
+import { CreatePromotion } from './pages/sap/CreatePromotion';
+import { PromotionMakerChecker } from './pages/sap/PromotionMakerChecker';
 import { OrderDocuments } from './pages/sap/OrderDocuments';
 import { OrderFiles } from './pages/sap/OrderFiles';
 import { OrderInspector } from './pages/sap/OrderInspector';
@@ -88,6 +92,10 @@ const router = createBrowserRouter([
       {
         path: 'automation/suites',
         element: <TestSuites />
+      },
+      {
+        path: 'automation/promo-label-tester',
+        element: <PromoLabelTester />
       },
       {
         path: 'automation/runs',
@@ -206,6 +214,62 @@ const router = createBrowserRouter([
       {
         path: 'sap/emails',
         element: <TriggerEmails />
+      },
+      {
+        path: 'sap/promo-notify',
+        element: <PromoNotify />
+      },
+      {
+        path: 'sap/create-promotion',
+        element: <CreatePromotion />
+      },
+      {
+        path: 'sap/promotion-approval',
+        element: <PromotionMakerChecker />
+      },
+      {
+        path: 'sap/promotion-approval-req2',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req4',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req56',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req7',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req910',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req1112',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req13',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req14',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req1516',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req17',
+        element: <Navigate to="/sap/promotion-approval" replace />
+      },
+      {
+        path: 'sap/promotion-approval-req1820',
+        element: <Navigate to="/sap/promotion-approval" replace />
       },
       {
         path: 'sap/documents',

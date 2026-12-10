@@ -414,6 +414,7 @@ export const OrderInspector: React.FC = () => {
                             </label>
                             <Link to={orderFilesPath(orderCode, { auto: false })} className="text-primary font-semibold">Order files</Link>
                             <Link to={`/sap/emails?order=${encodeURIComponent(orderCode.trim())}`} className="text-primary font-semibold">Emails</Link>
+                            <Link to={`/sap/promo-notify?order=${encodeURIComponent(orderCode.trim())}`} className="text-primary font-semibold">Promo emails</Link>
                             <Link to={`/sap/documents?order=${encodeURIComponent(orderCode.trim())}`} className="text-primary font-semibold">Documents</Link>
                         </>
                     ) : (

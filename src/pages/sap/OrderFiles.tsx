@@ -17,7 +17,7 @@ import {
     runHacFiles
 } from '../../api/hacFileApi';
 import { LmsFileList, LmsFilePopup } from '../../components/lms/LmsFilePopup';
-import { displayName, fileHeading } from '../../components/lms/lmsFileMeta';
+import { displayName, fileHeading, s3Trail } from '../../components/lms/lmsFileMeta';
 
 function parseError(error: unknown): string {
     if (!(error instanceof Error)) {
@@ -243,10 +243,10 @@ export const OrderFiles: React.FC = () => {
         cdiToDate: cdiToDate || undefined,
         masterFromDate: masterFromDate || undefined,
         masterToDate: masterToDate || undefined,
-        generateIfMissing: generate,
-        forceGenerate: generate && forceGenerate,
+        generateIfMissing: generate || forceGenerate,
+        forceGenerate: forceGenerate,
         printContent: true,
-        commit: generate,
+        commit: generate || forceGenerate,
         headless,
         ...overrides
     });
@@ -278,21 +278,22 @@ export const OrderFiles: React.FC = () => {
             toast.error('Select at least one file type');
             return;
         }
-        if (generate && !window.confirm('Generate writes files to S3 and needs HAC commit. Continue?')) {
+        const writeS3 = generate || forceGenerate;
+        if (writeS3 && !window.confirm('Generate writes files to S3 and needs HAC commit. Continue?')) {
             return;
         }
         setBusy(true);
-        setOutput(generate ? 'Generating missing files on HAC (commit on)…' : 'Finding XML / TXT / CDI / master / merchant sales on HAC…');
+        setOutput(writeS3 ? 'Generating missing files on HAC (commit on)…' : 'Finding XML / TXT / CDI / master / merchant sales on HAC…');
         try {
             if (order) {
                 sessionStorage.setItem(LAST_LMS_ORDER_KEY, order);
             }
             const result = await runHacFiles(request);
-            setFiles(result.files || []);
+            setFiles((result.files || []).map(file => ({ ...file, env: result.env || env })));
             await loadHistory();
             if (result.ok) {
                 setOutput(result.output || 'HAC finished.');
-                toast.success(generate ? 'Generate finished' : 'Find finished', `${(result.files || []).length} file(s)`);
+                toast.success(writeS3 ? 'Generate finished' : 'Find finished', `${(result.files || []).length} file(s)`);
             } else {
                 setOutput(result.error || result.output || 'HAC run failed');
                 toast.error('HAC run failed', result.error || 'See console');
@@ -371,6 +372,7 @@ export const OrderFiles: React.FC = () => {
                 <p className="text-xs text-muted-foreground mt-0.5">
                     Paste an order number and Find. That runs HAC Groovy against the header env ({activeEnv?.name || env})
                     and prints LMS XML / TXT, CDI CSV, plus Master / Merchant sales rows for this order.
+                    S3 bucket → folder → key is read from that env’s Hybris integration config on every Find — UAT vs SIT vs local can differ, and a later run replaces what you see.
                 </p>
             </div>
 
@@ -444,7 +446,7 @@ export const OrderFiles: React.FC = () => {
                         {forceGenerate && (
                             <p className="flex items-start gap-2 text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-2">
                                 <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                                Generate writes to S3. HAC commit will be on. Date-range CDI restore can fail — check Backoffice after.
+                                Generate writes to S3. HAC commit will be on. Date-range TXT is built from consignments/returns in From/To (needs miraklOrderId + LMS receipt). Date-range CDI restore can fail — check Backoffice after.
                             </p>
                         )}
                         <div className="flex flex-wrap gap-2">
@@ -465,7 +467,7 @@ export const OrderFiles: React.FC = () => {
                     </section>
                     <section className="border rounded-xl bg-card p-4 space-y-2">
                         <h3 className="text-sm font-bold">This run {files.length ? `(${files.length})` : ''}</h3>
-                        <p className="text-[11px] text-muted-foreground">Click a file. XML, TXT, CDI, and Master/Merchant sales open in a popup.</p>
+                        <p className="text-[11px] text-muted-foreground">Click a file. XML, TXT, CDI, and Master/Merchant sales open in a popup. S3 paths are from this env and this run.</p>
                         <div className="max-h-[240px] overflow-auto">
                             <LmsFileList files={files} empty="None yet. Run Find. Past files stay in History after refresh." />
                         </div>
@@ -605,7 +607,11 @@ const OrderFileHistoryPanel: React.FC<{
                                     className="flex-1 text-left px-2 py-2 rounded-lg border text-[11px] hover:border-primary hover:bg-primary/5"
                                 >
                                     <span className="font-semibold">{BUCKET_LABELS[file.bucket || ''] || fileHeading(file)}</span>
+                                    {file.env ? <span className="ml-1 text-[10px] text-muted-foreground">{file.env}</span> : null}
                                     <span className="block font-mono truncate mt-0.5">{displayName(file)}</span>
+                                    {s3Trail(file) ? (
+                                        <span className="block text-[10px] font-mono text-muted-foreground truncate mt-0.5">{s3Trail(file)}</span>
+                                    ) : null}
                                 </button>
                                 <button
                                     type="button"

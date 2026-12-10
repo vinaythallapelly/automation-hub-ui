@@ -5,8 +5,6 @@ import {
     CommerceSession,
     DealCard,
     VoucherDealsBoard,
-    appliedDealCards,
-    appliedVouchers,
     asCart,
     asVoucherDeals,
     commerceApplyVoucher,
@@ -17,8 +15,10 @@ import {
     persistVoucherDealsPageSize,
     VOUCHER_DEALS_PAGE_SIZES,
     moneyNeg,
+    isCouponApplyRace,
     parseCommerceError,
-    voucherDiscount
+    parseCouponError,
+    priceValue
 } from '../../api/commerceApi';
 
 export function dealBadgeClass(badge?: string) {
@@ -82,6 +82,7 @@ export function VoucherDealsModal({
     const [page, setPage] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
     const [pageSize, setPageSize] = useState(loadVoucherDealsPageSize);
+    const [applyRace, setApplyRace] = useState<{ code: string; display: string } | null>(null);
 
     const load = async (currentPage = 0, size = pageSize) => {
         setBusy(true);
@@ -114,12 +115,7 @@ export function VoucherDealsModal({
         void load(0);
     }, [session.token, session.cartId]);
 
-    const fromCart = appliedDealCards(cart);
-    const cartCodes = new Set(fromCart.map(item => (item.voucherCode || '').toLowerCase()).filter(Boolean));
-    const applied = [
-        ...fromCart,
-        ...(board?.applied || []).filter(item => !cartCodes.has((item.voucherCode || '').toLowerCase()))
-    ];
+    const applied = board?.applied || [];
     const appliedCodes = new Set(applied.map(item => (item.voucherCode || '').toLowerCase()).filter(Boolean));
     const availableCount = (board?.available || []).reduce((n, section) => n + section.items.length, 0);
     const lockedCount = (board?.notApplicable || []).reduce((n, section) => n + section.items.length, 0);
@@ -132,11 +128,16 @@ export function VoucherDealsModal({
         }
         setApplying(code);
         try {
-            onCart(asCart(await commerceApplyVoucher(session, code)));
+            onCart(asCart(await commerceApplyVoucher(session, code, true)));
             toast.success('Voucher applied', code);
             await load(0);
         } catch (error) {
-            toast.error('Voucher failed', parseCommerceError(error));
+            const parsed = parseCouponError(error);
+            if (isCouponApplyRace(parsed.message) || isCouponApplyRace(parsed.display)) {
+                setApplyRace({ code, display: parsed.display || parseCommerceError(error) });
+            } else {
+                toast.error('Voucher failed', parsed.display || parseCommerceError(error));
+            }
         } finally {
             setApplying(null);
         }
@@ -149,7 +150,7 @@ export function VoucherDealsModal({
         }
         setApplying(code);
         try {
-            onCart(asCart(await commerceDeleteVoucher(session, code)));
+            onCart(asCart(await commerceDeleteVoucher(session, code, true)));
             toast.success('Voucher removed', code);
             await load(0);
         } catch (error) {
@@ -160,9 +161,9 @@ export function VoucherDealsModal({
     };
 
     const locked = applying != null;
-    const cartPromo = appliedVouchers(cart)[0];
+    const walletSaved = cart?.voucherDiscounts;
     const savedLabel = board?.saved
-        || (cartPromo ? moneyNeg(voucherDiscount(cartPromo, cart)) : '');
+        || (Math.abs(priceValue(walletSaved)) > 0 ? moneyNeg(walletSaved) : '');
 
     return (
         <div className="fixed inset-0 z-50 bg-black/40 flex justify-end" onClick={onClose}>
@@ -260,10 +261,11 @@ export function VoucherDealsModal({
                                 ))}
                             </VoucherFold>
                             <VoucherFold
+                                key={`na-${lockedCount}`}
                                 title="Not Applicable Vouchers"
                                 count={lockedCount}
-                                hint="Voucher requirements not met for items in your cart."
-                                defaultOpen={false}
+                                hint="Same apply restriction message + params. Voucher is not redeemed. Applied and Available are unchanged."
+                                defaultOpen={lockedCount > 0}
                             >
                                 {lockedCount === 0 ? (
                                     <p className="text-xs text-muted-foreground">No locked vouchers for this bag.</p>
@@ -311,6 +313,30 @@ export function VoucherDealsModal({
                     )}
                 </div>
             </aside>
+            {applyRace && (
+                <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4" onClick={() => setApplyRace(null)}>
+                    <div className="w-full max-w-sm rounded-xl bg-card p-5 space-y-3" onClick={e => e.stopPropagation()}>
+                        <h3 className="text-sm font-bold">Could not apply {applyRace.code}</h3>
+                        <p className="text-xs text-muted-foreground">{applyRace.display}</p>
+                        <p className="text-xs text-muted-foreground">The voucher list may be stale. Reload and try again.</p>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" className="px-3 py-1.5 border rounded-lg text-xs font-bold" onClick={() => setApplyRace(null)}>
+                                Close
+                            </button>
+                            <button
+                                type="button"
+                                className="px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-xs font-bold"
+                                onClick={() => {
+                                    setApplyRace(null);
+                                    void load(0);
+                                }}
+                            >
+                                Reload vouchers
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -426,14 +452,27 @@ function VoucherDealCard({
                     <div className="mt-2 space-y-1">
                         {deal.validUntil && (
                             <p className="text-[11px] text-muted-foreground">
-                                Valid till {deal.validUntil}.{' '}
-                                <button type="button" onClick={() => onShopNow?.()} className="text-violet-700 font-semibold">
-                                    Shop Now
-                                </button>
+                                Valid till {deal.validUntil}.
+                                {!deal.fullyRedeemed && (
+                                    <>
+                                        {' '}
+                                        <button type="button" onClick={() => onShopNow?.()} className="text-violet-700 font-semibold">
+                                            Shop Now
+                                        </button>
+                                    </>
+                                )}
                             </p>
                         )}
                         {deal.unlockMessage && <p className="text-[11px] text-rose-600 font-medium">{deal.unlockMessage}</p>}
-                        {!deal.validUntil && (
+                        {deal.errorMessage && (
+                            <p className="text-[10px] font-mono text-muted-foreground break-all">
+                                {deal.errorMessage}
+                                {deal.errorParams && Object.keys(deal.errorParams).length
+                                    ? `  ${JSON.stringify(deal.errorParams)}`
+                                    : ''}
+                            </p>
+                        )}
+                        {!deal.validUntil && !deal.fullyRedeemed && (
                             <button type="button" onClick={() => onShopNow?.()} className="text-[11px] text-violet-700 font-semibold">
                                 Shop Now
                             </button>
