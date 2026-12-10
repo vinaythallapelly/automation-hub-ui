@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "dev:hub": "node scripts/dev-ishopchangi-proxy.mjs",
+    "certs:dev": "node scripts/generate-dev-certs.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview"
