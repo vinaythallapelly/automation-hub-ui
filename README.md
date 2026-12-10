@@ -2,6 +2,36 @@
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
+## Dev hub proxy (`dev.ishopchangi.com`)
+
+The TLS proxy (`scripts/dev-ishopchangi-proxy.mjs`, `npm run dev:hub`) needs PEM certs for `dev.ishopchangi.com` so CIAM redirect and local HTTPS work.
+
+**Cert locations (first match wins):**
+
+1. `CIAM_CERT_DIR` (explicit directory containing the PEMs)
+2. `./certs` next to this UI project
+3. Sibling `../automation-be/certs` (preferred layout: UI and BE under the same parent)
+4. Nested layout fallbacks (`../../automation-be/certs`, etc.)
+
+**Filenames:** `dev.ishopchangi.com.pem` and `dev.ishopchangi.com-key.pem`
+
+**Generate certs:**
+
+```bash
+npm run certs:dev
+# or: node scripts/generate-dev-certs.mjs
+```
+
+Prefer [mkcert](https://github.com/FiloSottile/mkcert) when available; otherwise openssl writes a self-signed pair (trust it in your browser/OS).
+
+**Run without root (port 443):**
+
+```bash
+CIAM_PROXY_PORT=8443 npm run dev:hub
+```
+
+Do **not** commit private keys (`*.pem` / `certs/` are gitignored).
+
 Currently, two official plugins are available:
 
 - [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)

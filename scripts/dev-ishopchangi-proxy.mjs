@@ -1,20 +1,84 @@
 import { createServer } from 'node:https';
 import { request as httpsRequest } from 'node:https';
 import tls from 'node:tls';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const certDir = path.resolve(dir, '../../automation-be/certs');
 const listenPort = Number(process.env.CIAM_PROXY_PORT || 443);
 const targetPort = Number(process.env.VITE_PORT || 5173);
 const hybrisHost = process.env.LOCAL_HYBRIS_HOST || '127.0.0.1';
 const hybrisPort = Number(process.env.LOCAL_HYBRIS_PORT || 9002);
 
+const KEY_NAME = 'dev.ishopchangi.com-key.pem';
+const CERT_NAME = 'dev.ishopchangi.com.pem';
+const HOST = 'dev.ishopchangi.com';
+
+function candidateCertDirs() {
+    const fromEnv = process.env.CIAM_CERT_DIR;
+    const list = [];
+    if (fromEnv) list.push(path.resolve(fromEnv));
+    // Local UI certs/
+    list.push(path.resolve(dir, '../certs'));
+    // Sibling automation-be (UI and BE under same parent) — current expected layout
+    list.push(path.resolve(dir, '../../automation-be/certs'));
+    // Nested Downloads/automation/... layout variants
+    list.push(path.resolve(dir, '../../../automation-be/certs'));
+    list.push(path.resolve(dir, '../../automation/automation-be/certs'));
+    return [...new Set(list)];
+}
+
+function findExistingCertDir() {
+    for (const candidate of candidateCertDirs()) {
+        if (existsSync(path.join(candidate, KEY_NAME)) && existsSync(path.join(candidate, CERT_NAME))) {
+            return candidate;
+        }
+    }
+    return null;
+}
+
+function generateCerts(outDir) {
+    mkdirSync(outDir, { recursive: true });
+    const keyPath = path.join(outDir, KEY_NAME);
+    const certPath = path.join(outDir, CERT_NAME);
+    const mkcert = spawnSync('mkcert', ['-cert-file', certPath, '-key-file', keyPath, HOST, 'localhost', '127.0.0.1'], { encoding: 'utf8' });
+    if (mkcert.status === 0 && existsSync(keyPath) && existsSync(certPath)) {
+        console.log(`[proxy] Generated certs with mkcert in ${outDir}`);
+        return outDir;
+    }
+    const openssl = spawnSync('openssl', [
+        'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-days', '825', '-nodes',
+        '-keyout', keyPath, '-out', certPath,
+        '-subj', `/CN=${HOST}`,
+        '-addext', `subjectAltName=DNS:${HOST},DNS:localhost,IP:127.0.0.1`
+    ], { encoding: 'utf8' });
+    if (openssl.status === 0 && existsSync(keyPath) && existsSync(certPath)) {
+        console.log(`[proxy] Generated self-signed certs with openssl in ${outDir}`);
+        console.log('[proxy] Trust this cert in your browser/OS, or install mkcert and re-run scripts/generate-dev-certs.mjs');
+        return outDir;
+    }
+    console.error('[proxy] Failed to generate TLS certs.');
+    if (mkcert.stderr) console.error(mkcert.stderr);
+    if (openssl.stderr) console.error(openssl.stderr);
+    process.exit(1);
+}
+
+let certDir = findExistingCertDir();
+if (!certDir) {
+    const localCertDir = path.resolve(dir, '../certs');
+    console.warn('[proxy] No existing certs found. Searched:');
+    for (const c of candidateCertDirs()) console.warn(`  - ${c}`);
+    console.warn(`[proxy] Creating certs in ${localCertDir}`);
+    certDir = generateCerts(localCertDir);
+} else {
+    console.log(`[proxy] Using certs from ${certDir}`);
+}
+
 const options = {
-    key: readFileSync(path.join(certDir, 'dev.ishopchangi.com-key.pem')),
-    cert: readFileSync(path.join(certDir, 'dev.ishopchangi.com.pem'))
+    key: readFileSync(path.join(certDir, KEY_NAME)),
+    cert: readFileSync(path.join(certDir, CERT_NAME))
 };
 
 function headerLines(headers) {
@@ -204,7 +268,8 @@ server.listen(listenPort, '0.0.0.0', () => {
 server.on('error', err => {
     console.error(err);
     if (err && typeof err === 'object' && 'code' in err && err.code === 'EACCES') {
-        console.error(`Port ${listenPort} needs root. Run: sudo node scripts/dev-ishopchangi-proxy.mjs`);
+        console.error(`Port ${listenPort} needs elevated privileges. Prefer: CIAM_PROXY_PORT=8443 npm run dev:hub`);
+        console.error('(or: CIAM_PROXY_PORT=8443 node scripts/dev-ishopchangi-proxy.mjs)');
     }
     process.exit(1);
 });
