@@ -9,8 +9,8 @@ import { useApp } from '../components/AppContext';
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
 } from 'recharts';
-import { getRuns, removeLiveRun } from '../api/runApi';
-import { getSuites, HubSuite, runSuite } from '../api/suiteApi';
+import { getRuns, removeLiveRun } from '../features/automation/runs/runApi';
+import { getSuites, HubSuite, runSuite } from '../features/automation/suites/suiteApi';
 import { getEnvironments } from '../api/systemApi';
 
 function suiteLabel(run: TestRun, suites: HubSuite[]): string {

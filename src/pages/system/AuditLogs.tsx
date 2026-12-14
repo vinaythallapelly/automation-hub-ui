@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck, Search, RefreshCw, ShieldAlert } from 'lucide-react';
 import { AuditLog } from '../../lib/base44';
-import { getRuns } from '../../api/runApi';
+import { getRuns } from '../../features/automation/runs/runApi';
 
 function severityFor(status: string): AuditLog['severity'] {
   const value = status.toLowerCase();
