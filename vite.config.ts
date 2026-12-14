@@ -71,8 +71,8 @@ function orders2c2pPlugin() {
           next()
           return
         }
-        const chunks = []
-        req.on('data', chunk => chunks.push(chunk))
+        const chunks: Buffer[] = []
+        req.on('data', (chunk: Buffer) => chunks.push(chunk))
         req.on('end', () => {
           const raw = Buffer.concat(chunks).toString('utf8')
           let paymentResponse = raw

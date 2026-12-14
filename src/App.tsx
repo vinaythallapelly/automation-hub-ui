@@ -8,54 +8,54 @@ import { AppLayout } from './components/AppLayout';
 import { Dashboard } from './pages/Dashboard';
 
 // Automation Pages
-import { TestSuites } from './pages/automation/TestSuites';
-import { PromoLabelTester } from './pages/automation/PromoLabelTester';
-import { RunsHistory } from './pages/automation/RunsHistory';
-import { Scheduler } from './pages/automation/Scheduler';
-import { QueueMonitor } from './pages/automation/QueueMonitor';
+import { TestSuites } from './features/automation/suites/TestSuites';
+import { PromoLabelTester } from './features/sap-utilities/promotions/PromoLabelTester';
+import { RunsHistory } from './features/automation/runs/RunsHistory';
+import { Scheduler } from './features/automation/scheduling/Scheduler';
+import { QueueMonitor } from './features/automation/runs/QueueMonitor';
 
-import PlaceOrder from './pages/placeOrder/PlaceOrder';
-import { CiamLoginCapture } from './pages/CiamLoginCapture';
+import PlaceOrder from './features/order-operations/batch/PlaceOrder';
+import { CiamLoginCapture } from './features/commerce/CiamLoginCapture';
 
 // Commerce Operations Pages
-import { CommerceLogin } from './pages/commerce/CommerceLogin';
-import { CommerceSearch } from './pages/commerce/CommerceSearch';
-import { CommerceDeals } from './pages/commerce/CommerceDeals';
-import { CommercePdp } from './pages/commerce/CommercePdp';
-import { CommerceCart } from './pages/commerce/CommerceCart';
-import { CommerceShopTogether } from './pages/commerce/CommerceShopTogether';
-import { CommerceCheckout1 } from './pages/commerce/CommerceCheckout1';
-import { CommerceCheckout2 } from './pages/commerce/CommerceCheckout2';
-import { CommerceCheckout3 } from './pages/commerce/CommerceCheckout3';
-import { CommerceActiveOrders, CommerceOrderHistory, PaymentCallbackRedirect } from './pages/commerce/CommerceOrders';
-import { CommerceOrderConfirmation } from './pages/commerce/CommerceOrderConfirmation';
-import { CommerceOrderDetails } from './pages/commerce/CommerceOrderDetails';
-import { CommerceOrderProcess } from './pages/commerce/CommerceOrderProcess';
-import { ReturnProcess } from './pages/commerce/ReturnProcess';
-import { CommerceRewards } from './pages/commerce/CommerceRewards';
-import { BcrsTallyLab } from './pages/commerce/BcrsTallyLab';
-import { MwCancellation } from './pages/commerce/MwCancellation';
+import { CommerceLogin } from './features/commerce/CommerceLogin';
+import { CommerceSearch } from './features/commerce/CommerceSearch';
+import { CommerceDeals } from './features/commerce/CommerceDeals';
+import { CommercePdp } from './features/commerce/CommercePdp';
+import { CommerceCart } from './features/commerce/CommerceCart';
+import { CommerceShopTogether } from './features/commerce/CommerceShopTogether';
+import { CommerceCheckout1 } from './features/commerce/CommerceCheckout1';
+import { CommerceCheckout2 } from './features/commerce/CommerceCheckout2';
+import { CommerceCheckout3 } from './features/commerce/CommerceCheckout3';
+import { CommerceActiveOrders, CommerceOrderHistory, PaymentCallbackRedirect } from './features/commerce/CommerceOrders';
+import { CommerceOrderConfirmation } from './features/commerce/CommerceOrderConfirmation';
+import { CommerceOrderDetails } from './features/commerce/CommerceOrderDetails';
+import { CommerceOrderProcess } from './features/order-operations/process/CommerceOrderProcess';
+import { ReturnProcess } from './features/order-operations/process/ReturnProcess';
+import { CommerceRewards } from './features/commerce/CommerceRewards';
+import { BcrsTallyLab } from './features/commerce/BcrsTallyLab';
+import { MwCancellation } from './features/order-operations/cancellation/MwCancellation';
 
 // SAP Utilities Pages
-import { TriggerEmails } from './pages/sap/TriggerEmails';
-import { PromoNotify } from './pages/sap/PromoNotify';
-import { CreatePromotion } from './pages/sap/CreatePromotion';
-import { PromotionMakerChecker } from './pages/sap/PromotionMakerChecker';
-import { OrderDocuments } from './pages/sap/OrderDocuments';
-import { OrderFiles } from './pages/sap/OrderFiles';
-import { OrderInspector } from './pages/sap/OrderInspector';
-import { OrderBreakdown } from './pages/sap/OrderBreakdown';
-import { OrderExport } from './pages/sap/OrderExport';
-import { Simulator } from './pages/simulator/Simulator';
-import { TrexUtilities } from './pages/trex/TrexUtilities';
+import { TriggerEmails } from './features/sap-utilities/email/TriggerEmails';
+import { PromoNotify } from './features/sap-utilities/promotions/PromoNotify';
+import { CreatePromotion } from './features/sap-utilities/promotions/CreatePromotion';
+import { PromotionMakerChecker } from './features/promotion-approval/PromotionMakerChecker';
+import { OrderDocuments } from './features/sap-utilities/files/OrderDocuments';
+import { OrderFiles } from './features/sap-utilities/files/OrderFiles';
+import { OrderInspector } from './features/sap-utilities/orders/OrderInspector';
+import { OrderBreakdown } from './features/sap-utilities/orders/OrderBreakdown';
+import { OrderExport } from './features/sap-utilities/orders/OrderExport';
+import { Simulator } from './features/sap-utilities/simulator/Simulator';
+import { TrexUtilities } from './features/trex/TrexUtilities';
 
 // API Testing Pages
-import { ApiCollections } from './pages/api/ApiCollections';
-import { PerformanceTests } from './pages/api/PerformanceTests';
-import { ErrorExplorer } from './pages/api/ErrorExplorer';
+import { ApiCollections } from './features/api-testing/ApiCollections';
+import { PerformanceTests } from './features/api-testing/PerformanceTests';
+import { ErrorExplorer } from './features/api-testing/ErrorExplorer';
 
 // Artifacts Page
-import { ArtifactsList } from './pages/artifacts/ArtifactsList';
+import { ArtifactsList } from './features/artifacts/ArtifactsList';
 
 // System Pages
 import { Environments } from './pages/system/Environments';

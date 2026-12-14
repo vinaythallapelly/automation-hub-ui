@@ -1,5 +1,5 @@
 // base44.ts - High-fidelity in-browser Backend-as-a-Service Simulator
-import { mergeSharedApiCollections, sharedApiCollections, SHARED_API_SEED_KEY, SHARED_API_SEED_VERSION } from './sharedApiCollections';
+import { mergeSharedApiCollections, sharedApiCollections, SHARED_API_SEED_KEY, SHARED_API_SEED_VERSION } from '../features/api-testing/sharedApiCollections';
 
 export interface Environment {
   id: string;
