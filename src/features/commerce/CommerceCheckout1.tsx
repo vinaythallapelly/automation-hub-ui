@@ -384,6 +384,9 @@ export const CommerceCheckout1: React.FC = () => {
                         <FlightPicker
                             session={session}
                             flightType="ARRIVAL"
+                            postArrivalPurchase={homeGroups.some(group => group.entryGroups?.some(
+                                shop => shop.postPurchaseEligibility?.eligibleForPostArrivalPurchase
+                            ))}
                             value={draft.arrival}
                             onChange={next => saveDraft(prev => ({ ...prev, arrival: next }))}
                         />
@@ -488,6 +491,7 @@ function LineItem({ entry, compact }: { entry: CartEntry; compact?: boolean }) {
 function FlightPicker({
     session,
     flightType,
+    postArrivalPurchase,
     heading,
     hint,
     value,
@@ -495,6 +499,7 @@ function FlightPicker({
 }: {
     session: CommerceSession;
     flightType: 'ARRIVAL' | 'DEPARTURE';
+    postArrivalPurchase?: boolean;
     heading?: string;
     hint?: string;
     value: FlightPick;
@@ -517,19 +522,34 @@ function FlightPicker({
             setHits([]);
             return;
         }
+        let cancelled = false;
         window.clearTimeout(timer.current);
         timer.current = setTimeout(() => {
             setSearching(true);
-            commerceSearchFlights(session, flightType, query.trim(), value.flightDate)
-                .then(result => {
+            commerceSearchFlights(session, flightType, query.trim(), value.flightDate, {
+                storefrontCart: true,
+                checkoutType: postArrivalPurchase ? 'HOMEDELIVERYTRAVELLER' : undefined
+            }).then(result => {
+                if (!cancelled) {
                     setHits(asFlights(result));
                     setOpen(true);
-                })
-                .catch(error => toast.error('Flight search failed', parseCommerceError(error)))
-                .finally(() => setSearching(false));
+                }
+            }).catch(error => {
+                if (!cancelled) {
+                    toast.error('Flight search failed', parseCommerceError(error));
+                }
+            }).finally(() => {
+                if (!cancelled) {
+                    setSearching(false);
+                }
+            });
         }, 280);
-        return () => window.clearTimeout(timer.current);
-    }, [query, value.flightDate, value.flightConfirmed, flightType, session.token]);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer.current);
+            setSearching(false);
+        };
+    }, [query, value.flightDate, value.flightConfirmed, flightType, postArrivalPurchase, session.token]);
 
     const confirm = () => {
         if (!picked?.flightNumber) {

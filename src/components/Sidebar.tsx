@@ -6,7 +6,7 @@ import {
   Mail, Files, Cloud, FlaskConical, BadgePercent,
   FolderGit2, Activity, ShieldAlert, Tag, ClipboardList,
   Image, Video, FileJson, FileText, FileSpreadsheet,
-  Network, Users2, ToggleLeft, Settings2, ShieldCheck, ClipboardCheck, Table2,
+  Network, Users2, ToggleLeft, Settings2, ShieldCheck, ClipboardCheck, Table2, KanbanSquare,
   ChevronLeft, ChevronRight, ChevronDown, CpuIcon
 } from 'lucide-react';
 
@@ -40,6 +40,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
     {
       title: 'Commerce Operations',
       items: [
+        { label: 'Storefront', path: '/commerce/home', icon: ShoppingCart },
         { label: 'Login', path: '/commerce/login', icon: LogIn },
         { label: 'ShopTogether', path: '/commerce/shoptogether', icon: Users2 },
         { label: 'Search', path: '/commerce/search', icon: Search },
@@ -121,6 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => 
         { label: 'Runs History', path: '/automation/runs', icon: History },
         { label: 'Scheduler', path: '/automation/scheduler', icon: Calendar },
         { label: 'Queue Monitor', path: '/automation/queue', icon: MonitorPlay }
+        ,{ label: 'Sprint Manager', path: '/automation/sprints', icon: KanbanSquare }
       ]
     }
   ], []);

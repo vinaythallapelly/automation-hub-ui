@@ -1,22 +1,38 @@
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   History, CheckCircle2, XCircle, Clock, User, Terminal, ChevronDown, ChevronUp, Search, X, Download, Video, FileJson
 } from 'lucide-react';
 import { TestRun } from '../../../lib/base44';
-import { cancelRun, deleteSelectedRuns, getRuns } from './runApi';
+import { cancelRun, deleteSelectedRuns, getRuns, rerunWithSettings } from './runApi';
 import { toast } from '../../../components/ui/Toast';
 import { TableSkeleton } from '../../../components/ui/Skeleton';
 
 export const RunsHistory: React.FC = () => {
   const queryClient = useQueryClient();
-  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const linkedRunId = params.get('run');
+  const batchRunIds = params.getAll('batchRun');
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(linkedRunId);
   const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState(linkedRunId || '');
   const [selectedRunIds, setSelectedRunIds] = useState<string[]>([]);
 
+  const rerun = useMutation({
+    mutationFn: rerunWithSettings,
+    onSuccess: ({ runId }) => {
+      setExpandedRunId(runId);
+      setSearchQuery(runId);
+      setStatusFilter('all');
+      setParams({ run: runId });
+      void queryClient.invalidateQueries({ queryKey: ['runs'] });
+    },
+    onError: (error) => toast.error('Could not rerun suite', error.message),
+  });
+
   // Queries
-  const { data: runs = [], isLoading } = useQuery<TestRun[]>({
+  const { data: runs = [], isLoading, isError, refetch } = useQuery<TestRun[]>({
     queryKey: ['runs'],
     queryFn: getRuns,
     refetchInterval: (query) => {
@@ -66,12 +82,15 @@ export const RunsHistory: React.FC = () => {
 
   // Filter runs
   const filteredRuns = runs.filter(run => {
+    if (batchRunIds.length && !batchRunIds.includes(run.id)) return false;
     const matchesStatus = statusFilter === 'all' || run.status === statusFilter;
     const matchesSearch = (run.suite_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                           (run.environment_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                           (run.id || '').toLowerCase().includes(searchQuery.toLowerCase());
     return matchesStatus && matchesSearch;
   });
+
+  if (batchRunIds.length) filteredRuns.sort((left, right) => batchRunIds.indexOf(left.id) - batchRunIds.indexOf(right.id));
 
   const selectableIds = filteredRuns.map(run => run.id);
   const allFilteredSelected = selectableIds.length > 0
@@ -115,6 +134,15 @@ export const RunsHistory: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {batchRunIds.length > 0 && <p className="text-sm text-muted-foreground">
+        Showing {batchRunIds.length} runs from this batch.{' '}
+        <button type="button" className="text-primary underline" onClick={() => setParams({})}>Show all runs</button>
+      </p>}
+      {isError && (
+        <p role="alert" className="text-sm text-rose-500">
+          Could not refresh run history. <button className="underline" onClick={() => void refetch()}>Retry</button>
+        </p>
+      )}
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -155,7 +183,7 @@ export const RunsHistory: React.FC = () => {
 
         {/* Status Filter */}
         <div className="flex gap-2 self-stretch sm:self-auto overflow-x-auto select-none">
-          {['all', 'passed', 'failed', 'running', 'queued'].map(status => (
+          {['all', 'passed', 'failed', 'running', 'queued', 'cancelled', 'blocked'].map(status => (
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
@@ -243,7 +271,7 @@ export const RunsHistory: React.FC = () => {
                         <td className="p-4">
                           <span className="font-semibold font-mono">
                             {run.status === 'queued' || run.status === 'running' ? (
-                              <span className="text-muted-foreground italic">Running...</span>
+                              <span className="text-muted-foreground italic">{run.status === 'queued' ? 'Waiting for worker' : 'Running…'}</span>
                             ) : (
                               <>
                                 <span className="text-emerald-500 font-bold">{run.passed_tests}</span>
@@ -275,7 +303,16 @@ export const RunsHistory: React.FC = () => {
                                   <div className="mt-2 space-y-1 text-[11px]">
                                     <p><strong className="text-foreground">Run ID:</strong> <span className="font-mono text-muted-foreground">{run.id}</span></p>
                                     <p><strong className="text-foreground">Suite ID:</strong> <span className="font-mono text-muted-foreground">{run.suite_id}</span></p>
+                                    {run.settings?.map(({ label, value }) => (
+                                      <p key={label} className="break-all"><strong className="text-foreground">{label}</strong> <span className="text-muted-foreground">{value}</span></p>
+                                    ))}
                                     <p><strong className="text-foreground">Trigger type:</strong> <span className="capitalize text-muted-foreground">{run.triggered_by}</span></p>
+                                    {run.canRerun && (
+                                      <button type="button" className="mt-2 text-primary underline" disabled={rerun.isPending}
+                                        onClick={() => {
+                                          if (window.confirm('Rerun the recorded steps against the same targets?')) rerun.mutate(run.id);
+                                        }}>Rerun with same settings</button>
+                                    )}
                                   </div>
                                 </div>
                                 <div className="p-3 border rounded-lg bg-card/60">
@@ -388,6 +425,7 @@ export const RunsHistory: React.FC = () => {
                                           </div>
                                           <div className="flex-shrink-0 flex items-center gap-2">
                                             <span className="font-mono text-muted-foreground text-[10px]">{formatDuration(step.duration_ms)}</span>
+                                            <span className="text-xs capitalize">{step.status}</span>
                                             {step.status === 'passed' ? (
                                               <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                                             ) : step.status === 'failed' ? (

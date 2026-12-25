@@ -19,6 +19,7 @@ import { CiamLoginCapture } from './features/commerce/CiamLoginCapture';
 
 // Commerce Operations Pages
 import { CommerceLogin } from './features/commerce/CommerceLogin';
+import { CommerceHome } from './features/commerce/CommerceHome';
 import { CommerceSearch } from './features/commerce/CommerceSearch';
 import { CommerceDeals } from './features/commerce/CommerceDeals';
 import { CommercePdp } from './features/commerce/CommercePdp';
@@ -63,6 +64,7 @@ import { UsersRoles } from './pages/system/UsersRoles';
 import { FeatureFlags } from './pages/system/FeatureFlags';
 import { Settings } from './pages/system/Settings';
 import { AuditLogs } from './pages/system/AuditLogs';
+import { SprintManager } from './features/sprint-manager/SprintManager';
 
 // Initialize React Query Client
 const queryClient = new QueryClient({
@@ -110,6 +112,10 @@ const router = createBrowserRouter([
         element: <QueueMonitor />
       },
       {
+        path: 'automation/sprints',
+        element: <SprintManager />
+      },
+      {
         path: 'placeOrder/place',
         element: <PlaceOrder />
       },
@@ -129,6 +135,10 @@ const router = createBrowserRouter([
       {
         path: 'commerce/shoptogether',
         element: <CommerceShopTogether />
+      },
+      {
+        path: 'commerce/home',
+        element: <CommerceHome />
       },
       {
         path: 'commerce/search',
@@ -204,7 +214,7 @@ const router = createBrowserRouter([
       },
       {
         path: 'commerce/journey',
-        element: <Navigate to="/commerce/login" replace />
+        element: <Navigate to="/commerce/home" replace />
       },
       {
         path: 'commerce/refund',

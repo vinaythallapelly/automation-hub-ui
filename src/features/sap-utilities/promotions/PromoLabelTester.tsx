@@ -214,7 +214,7 @@ function uniqueUrls(...groups: Array<Array<string | undefined | null>>): string[
 
 export const PromoLabelTester: React.FC = () => {
     const { activeEnv, environments: appEnvs } = useApp();
-    const commerce = useCommerceSession();
+    const commerce = useCommerceSession({ autoConnect: false });
     const [envCards, setEnvCards] = useState<HubEnvironmentCard[]>([]);
 
     const [envId, setEnvId] = useState(activeEnv?.id || 'local');
@@ -335,7 +335,6 @@ export const PromoLabelTester: React.FC = () => {
         const creds = hacCredsForTarget(envId, nextHac);
         setHacUsername(creds.username);
         setHacPassword(creds.password);
-        persistHubEnv(envId, { clearMismatchedSession: true });
     }, [envId, allEnvs, storefrontOptions]);
 
     useEffect(() => {
@@ -369,10 +368,7 @@ export const PromoLabelTester: React.FC = () => {
     };
 
     useEffect(() => {
-        if (hacUrl || isLocalEnv(envId)) {
-            void loadTemplates();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        setTemplates([]);
     }, [envId, hacUrl]);
 
     const toggleLabel = (label: GroupALabel) => {
@@ -803,7 +799,7 @@ export const PromoLabelTester: React.FC = () => {
                     </Link>
                     <button type="button" disabled={busy} onClick={() => void loadTemplates()}
                         className="inline-flex items-center gap-2 border text-sm font-semibold px-3 py-2 rounded-lg disabled:opacity-50">
-                        <RefreshCw className="w-4 h-4" /> Templates
+                        <RefreshCw className="w-4 h-4" /> Load templates
                     </button>
                     <button
                         type="button"
@@ -820,7 +816,7 @@ export const PromoLabelTester: React.FC = () => {
                 <h3 className="text-sm font-bold">Environment & URLs</h3>
                 <div className="grid sm:grid-cols-2 gap-3">
                     <label className="block text-xs font-semibold">Logical env
-                        <select className={inputCls} value={envId} onChange={e => setEnvId(e.target.value)}>
+                        <select className={inputCls} disabled={busy} value={envId} onChange={e => setEnvId(e.target.value)}>
                             {allEnvs.map(e => (
                                 <option key={e.id} value={e.id}>{e.name || e.id}</option>
                             ))}
@@ -843,11 +839,11 @@ export const PromoLabelTester: React.FC = () => {
                     </label>
                     <label className="block text-xs font-semibold">HAC URL
                         <select className={inputCls} value={hacOptions.includes(hacUrl) ? hacUrl : ''}
-                            onChange={e => setHacUrl(e.target.value)}>
+                            disabled={busy} onChange={e => setHacUrl(e.target.value)}>
                             <option value="">Custom…</option>
                             {hacOptions.map(u => <option key={u} value={u}>{u}</option>)}
                         </select>
-                        <input className={`${inputCls} mt-1`} value={hacUrl} onChange={e => setHacUrl(e.target.value)} />
+                        <input className={`${inputCls} mt-1`} value={hacUrl} disabled={busy} onChange={e => setHacUrl(e.target.value)} />
                     </label>
                     <label className="block text-xs font-semibold">Backoffice URL
                         <select className={inputCls} value={boOptions.includes(backofficeUrl) ? backofficeUrl : ''}

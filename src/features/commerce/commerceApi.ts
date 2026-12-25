@@ -246,6 +246,7 @@ export type CagOffer = {
     shopName?: string;
     shopImageUrl?: string;
     stockStatus?: string;
+    outOfStock?: boolean;
     quantity?: number;
     shopTogetherAvailableQuantity?: number;
     eligibleForBcrs?: boolean;
@@ -309,6 +310,9 @@ export type ProductHit = {
     brandCategories?: Array<{ code?: string; name?: string }>;
     offers?: CagOffer[];
     variantOptions?: ProductVariant[];
+    selectedVariant?: string;
+    selectedOffer?: string;
+    selectedChannel?: string;
     ranking?: ProductRanking;
     sequence?: number;
 };
@@ -553,12 +557,32 @@ export const commerceCiamPlaywrightLogin = (body: {
         lang: readHubCommerceLang()
     });
 
-export const commerceSearch = (session: CommerceSession, query: string, currentPage = 0, pageSize = 48, fields = loadOccFields()) =>
+export const commerceSearch = (session: CommerceSession, query: string, currentPage: number | null = 0, pageSize: number | null = 48, fields = loadOccFields(), listing?: { brandSite?: boolean; fragrance?: boolean } | boolean) =>
     post<Record<string, unknown>>('/api/commerce/search', sessionBody(session, {
-        query: normalizeOccSearchQuery(query),
+        query: listing ? query : normalizeOccSearchQuery(query),
         currentPage,
         pageSize,
-        fields
+        fields,
+        storefrontListing: Boolean(listing),
+        ...(typeof listing === 'object' ? listing : {})
+    }));
+
+export type CatalogCategory = { id: string; name?: string; subcategories?: CatalogCategory[] };
+export type CatalogBrand = { id: string; name?: string; staffExclusive?: boolean };
+type Suggestion = { code: string; name?: string; url?: string; staffExclusive?: boolean };
+type SuggestionGroup = { suggestedCategories?: Suggestion[]; suggestedBrands?: Suggestion[]; suggestedProducts?: Suggestion[] };
+
+export const commerceCatalogCategories = (session: CommerceSession) =>
+    post<CatalogCategory>('/api/commerce/catalog/categories', sessionBody(session, { categoryId: '1', categoryMode: 'BOTH' }));
+
+export const commerceCatalogBrands = (session: CommerceSession) =>
+    post<{ brandList?: Array<{ code: string; brands?: CatalogBrand[] }> }>(
+        '/api/commerce/catalog/brands', sessionBody(session));
+
+export const commerceSearchSuggestions = (session: CommerceSession, query: string, mode: ShopperMode) =>
+    post<{ suggestions?: SuggestionGroup[]; keywords?: Array<{ keyword: string }> }>('/api/commerce/search/suggestions', sessionBody(session, {
+        query,
+        collectionPoints: mode === 'traveller' ? TRAVELLER_POINTS : NON_TRAVELLER_POINTS
     }));
 
 export type DealTabId = 'all' | 'foryou' | 'platform' | 'seller' | 'brands' | 'partners';
@@ -1047,6 +1071,23 @@ export function appliedDealCards(cart: Record<string, unknown> | null | undefine
     });
 }
 
+type ProductFilters = {
+    collectionPoints: string[];
+    sellerTypes: string[];
+    colorTypes: string[];
+};
+
+type ProductSelection = Pick<ProductHit, 'selectedVariant' | 'selectedOffer' | 'selectedChannel' | 'offers'>;
+
+export const commerceProductInventory = (session: CommerceSession, productCode: string, collectionPoints: string[]) =>
+    post<ProductHit>('/api/commerce/products/inventory', sessionBody(session, { productCode, collectionPoints }));
+
+export const commerceProductSelection = (session: CommerceSession, productCode: string, filters: ProductFilters) =>
+    post<ProductSelection>('/api/commerce/products/selected-variant', sessionBody(session, { productCode, ...filters }));
+
+export const commerceProductOffer = (session: CommerceSession, offerCode: string) =>
+    post<CagOffer>('/api/commerce/products/offer', sessionBody(session, { offerCode }));
+
 export const commerceProduct = (session: CommerceSession, productCode: string, fields = loadOccFields()) =>
     post<ProductHit>('/api/commerce/products', sessionBody(session, { productCode, fields }));
 
@@ -1238,19 +1279,28 @@ export async function loadShopTogetherContext(session: CommerceSession): Promise
     };
 }
 
-export const commerceGetCart = (session: CommerceSession) =>
-    post<Record<string, unknown>>('/api/commerce/carts/get', sessionBody(session));
+type CartReadOptions = {
+    storefrontCart?: boolean;
+    checkoutType?: string;
+    refreshCart?: boolean;
+    partialCheckout?: boolean;
+};
 
-export const commerceAddEntry = (session: CommerceSession, offerCode: string, quantity = 1, checkoutType = 'HOMEDELIVERYNONTRAVELLER', pwpCode?: string) =>
+export const commerceGetCart = (session: CommerceSession, options?: CartReadOptions) =>
+    post<Record<string, unknown>>('/api/commerce/carts/get', sessionBody(session, options));
+
+export const commerceAddEntry = (session: CommerceSession, offerCode: string, quantity = 1, checkoutType = 'HOMEDELIVERYNONTRAVELLER', pwpCode?: string, specificDeliveryType?: string, storefrontCart?: boolean) =>
     post<Record<string, unknown>>('/api/commerce/carts/entries', sessionBody(session, {
         productCode: offerCode,
         quantity,
         checkoutType,
+        specificDeliveryType,
+        storefrontCart,
         ...(pwpCode ? { pwpCode } : {})
     }));
 
-export const commercePatchQty = (session: CommerceSession, entryNumber: number, quantity: number) =>
-    post<Record<string, unknown>>('/api/commerce/carts/entries/qty', sessionBody(session, { entryNumber, quantity }));
+export const commercePatchQty = (session: CommerceSession, entryNumber: number, quantity: number, specificDeliveryType?: string, storefrontCart?: boolean) =>
+    post<Record<string, unknown>>('/api/commerce/carts/entries/qty', sessionBody(session, { entryNumber, quantity, specificDeliveryType, storefrontCart }));
 
 export const commerceRemoveEntry = (session: CommerceSession, entryNumber: number) =>
     post<Record<string, unknown>>('/api/commerce/carts/entries/remove', sessionBody(session, { entryNumber }));
@@ -1365,11 +1415,12 @@ export const commerceAddresses = (session: CommerceSession) =>
 export const commerceSaveCollection = (session: CommerceSession, collection: Record<string, unknown>) =>
     post<Record<string, unknown>>('/api/commerce/carts/collection/save', sessionBody(session, { collection }));
 
-export const commerceValidateCart = (session: CommerceSession) =>
-    post<Record<string, unknown>>('/api/commerce/carts/validate', sessionBody(session));
+export const commerceValidateCart = (session: CommerceSession, refreshCart?: boolean) =>
+    post<Record<string, unknown>>('/api/commerce/carts/validate', sessionBody(session, { refreshCart }));
 
-export const commerceSearchFlights = (session: CommerceSession, flightType: string, flightNumber: string, formattedDate: string) =>
-    post<Record<string, unknown>>('/api/commerce/flights/search', sessionBody(session, { flightType, flightNumber, formattedDate }));
+export const commerceSearchFlights = (session: CommerceSession, flightType: string, flightNumber: string, formattedDate: string,
+    options?: { storefrontCart: true; checkoutType?: CheckoutType }) =>
+    post<Record<string, unknown>>('/api/commerce/flights/search', sessionBody(session, { flightType, flightNumber, formattedDate, ...options }));
 
 export const commerceSaveFlight = (session: CommerceSession, flightType: string, flightNumber: string, scheduledTime: string, formattedDate?: string) =>
     post<Record<string, unknown>>('/api/commerce/flights/save', sessionBody(session, {
@@ -1441,8 +1492,8 @@ export function flightWhenLabel(flight: ScheduledFlight, flightType: string): st
     return `${day} | ${hours}:${minutes}`;
 }
 
-export const commerceOrders = (session: CommerceSession) =>
-    post<Record<string, unknown>>('/api/commerce/orders', sessionBody(session));
+export const commerceOrders = (session: CommerceSession, currentPage?: number) =>
+    post<Record<string, unknown>>('/api/commerce/orders', sessionBody(session, { currentPage }));
 
 export const commerceActiveOrders = (session: CommerceSession) =>
     post<Record<string, unknown>>('/api/commerce/active-orders', sessionBody(session));
@@ -1490,6 +1541,9 @@ export const LAST_ORDER_KEY = 'cagLastOrderCode';
 /** OCC OrdersController.placeOrder — zero payable carts only. Not 2C2P backEndPlaceOrder. */
 export const commercePlaceOrder = (session: CommerceSession) =>
     post<Record<string, unknown>>('/api/commerce/orders/place', sessionBody(session));
+
+export const commerceCartPaymentMethods = (session: CommerceSession) =>
+    post<Array<{ code: string; name: string }>>('/api/commerce/payment/methods', sessionBody(session));
 
 export const commercePreparePayment = (session: CommerceSession, payment: Record<string, unknown>) =>
     post<Record<string, unknown>>('/api/commerce/payment/prepare', sessionBody(session, payment));
@@ -2401,14 +2455,13 @@ export function toggleCategoryFacet(query: string, categoryCode: string): string
         return query;
     }
     const selected = categoryFacetValues(query);
+    const root = categoryL1Path(path);
     if (selected.includes(path)) {
-        if (path === categoryL1Path(path)) {
-            return withCategoryPaths(query, []);
-        }
-        return withCategoryPaths(query, selected.filter(value => value !== path && value === categoryL1Path(path)));
+        return withCategoryPaths(query, selected.filter(value =>
+            path === root ? categoryL1Path(value) !== root : value !== path
+        ));
     }
-    const l1 = categoryL1Path(path);
-    return withCategoryPaths(query, l1 && l1 !== path ? [l1, path] : [path]);
+    return withCategoryPaths(query, [...selected, root, path]);
 }
 
 export function normalizeOccSearchQuery(query: string): string {
@@ -2469,12 +2522,11 @@ export function withFacetValues(query: string, facetCode: string, values: string
     const parsed = parseSolrQuery(query);
     const others = parsed.terms.filter(term => term.key !== facetCode);
     const unique: string[] = [];
-    for (const value of values) {
-        const next = String(value || '').trim();
-        if (!next || unique.includes(next)) {
-            continue;
+    for (const value of values.flatMap(value => value.split(','))) {
+        const next = value.trim();
+        if (next && !unique.includes(next)) {
+            unique.push(next);
         }
-        unique.push(next);
     }
     return serializeSolrQuery({
         ...parsed,
@@ -2507,7 +2559,7 @@ export function isCollectionFacet(facet: SearchFacet): boolean {
 }
 
 export function isPriceFacet(facet: SearchFacet): boolean {
-    return /price/i.test(facetText(facet));
+    return /price/i.test(facetText(facet)) || ['Sake_Meter_Value', 'Rice_Polishing_Ratio'].includes(facet.code);
 }
 
 export function isCategoryFacet(facet: SearchFacet): boolean {
@@ -2552,16 +2604,17 @@ export function appendFacet(query: string, facetCode: string, valueCode: string)
         return toggleCategoryFacet(query, valueCode);
     }
     const current = selectedFacetValues(query, facetCode);
-    const next = current.includes(valueCode)
-        ? current.filter(value => value !== valueCode)
-        : [...current, valueCode];
+    const values = valueCode.split(',').map(value => value.trim()).filter(Boolean);
+    const next = values.every(value => current.includes(value))
+        ? current.filter(value => !values.includes(value))
+        : [...current, ...values];
     return withFacetValues(query, facetCode, next);
 }
 
 export function withPriceRange(query: string, facetCode: string, min: number, max: number): string {
-    const lo = Number.isFinite(min) ? Math.max(0, min) : 0;
+    const lo = Number.isFinite(min) ? min : 0;
     const hi = Number.isFinite(max) ? Math.max(lo, max) : lo;
-    return withFacetValues(query, facetCode, [`[${lo} TO ${hi}]`]);
+    return withFacetValues(query, facetCode, [`${lo}-${hi}`]);
 }
 
 export async function resolveOffer(session: CommerceSession, raw: string): Promise<{ offerCode: string; product?: ProductHit; offers: CagOffer[] }> {
@@ -2592,6 +2645,7 @@ export type CartEntry = {
     quantity?: number;
     shippedQuantity?: number;
     checkoutType?: string;
+    specificDeliveryType?: string;
     offerId?: string;
     merchant?: string;
     selected?: boolean;
@@ -2623,6 +2677,7 @@ export type CartShopGroup = {
     seller?: string;
     totalItems?: number;
     subTotal?: Money;
+    postPurchaseEligibility?: { eligibleForPostArrivalPurchase?: boolean };
     orderEntries?: CartEntry[];
 };
 

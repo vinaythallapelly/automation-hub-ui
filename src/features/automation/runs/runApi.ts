@@ -21,12 +21,23 @@ type HubRun = {
     triggeredBy?: string;
     startedAt?: string;
     finishedAt?: string;
+    canRerun?: boolean;
+    storefrontTarget?: string;
+    hacTarget?: string;
+    backofficeTarget?: string;
+    channel?: string;
+    headless?: boolean;
+    inspectionSeconds?: number;
+    screenshotMode?: string;
+    captureVideo?: boolean;
+    retainVideoOnFailure?: boolean;
+    captureLogs?: boolean;
     steps?: HubStep[];
 };
 
 function mapStatus(status?: string): TestRun['status'] {
     const value = String(status || 'queued').toLowerCase();
-    if (value === 'passed' || value === 'failed' || value === 'running' || value === 'queued' || value === 'cancelled') {
+    if (value === 'passed' || value === 'failed' || value === 'running' || value === 'queued' || value === 'cancelled' || value === 'blocked') {
         return value;
     }
     return 'error';
@@ -72,11 +83,25 @@ export function mapHubRun(run: HubRun): TestRun {
         passed_tests: passed,
         failed_tests: failed,
         skipped_tests: steps.filter(step => step.status === 'queued').length,
-        duration_ms: steps.reduce((sum, step) => sum + (step.duration_ms || 0), 0),
+        duration_ms: run.suiteId === 'VOUCHER-WALLET-REQ8' && run.startedAt
+            ? Math.max(0, Date.parse(run.finishedAt ?? new Date().toISOString()) - Date.parse(run.startedAt))
+            : steps.reduce((sum, step) => sum + (step.duration_ms || 0), 0),
         started_at: run.startedAt || new Date().toISOString(),
         finished_at: run.finishedAt,
         triggered_by: mapTriggeredBy(run.triggeredBy),
         logs: logs || 'No step logs yet.',
+        canRerun: run.canRerun,
+        settings: run.storefrontTarget ? [
+            { label: 'Storefront', value: run.storefrontTarget },
+            { label: 'SAP HAC', value: run.hacTarget || '—' },
+            { label: 'SAP Backoffice', value: run.backofficeTarget || '—' },
+            { label: 'Channel', value: run.channel || '—' },
+            { label: 'Browser', value: run.headless ? 'Headless' : 'Headed' },
+            { label: 'Browser inspection', value: run.inspectionSeconds ? `${run.inspectionSeconds} seconds` : 'Off' },
+            { label: 'Screenshots', value: run.screenshotMode === 'ALL' ? 'Every step' : run.screenshotMode === 'FAILURE' ? 'On failure' : 'Off' },
+            { label: 'Video', value: !run.captureVideo ? 'Off' : run.retainVideoOnFailure ? 'On failure' : 'Every run' },
+            { label: 'Step logs', value: run.captureLogs ? 'On' : 'Off' },
+        ] : undefined,
         steps
     };
 }
@@ -115,4 +140,9 @@ export async function removeLiveRun(runId: string): Promise<void> {
         /* already finished or missing — still try delete */
     }
     await deleteSelectedRuns([runId]);
+}
+
+
+export function rerunWithSettings(runId: string): Promise<HubRun> {
+    return hubJson<HubRun>(`/api/runs/${encodeURIComponent(runId)}/rerun`, { method: 'POST' });
 }

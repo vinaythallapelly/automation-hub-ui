@@ -100,7 +100,7 @@ function ensureGuestToken(env: string, channel: ReturnType<typeof readHubCommerc
     return done;
 }
 
-export function useCommerceSession() {
+export function useCommerceSession({ autoConnect = true } = {}) {
     const { activeEnv } = useApp();
     const [targets, setTargets] = useState<CommerceTarget[]>([]);
     const hubEnv = canonicalCommerceEnv(activeEnv?.slug) || canonicalCommerceEnv(activeEnv?.id) || readHubCommerceEnv() || 'local';
@@ -140,11 +140,11 @@ export function useCommerceSession() {
             setSessionState(stored);
         } else {
             setSessionState(null);
-            if (stored) {
+            if (stored && autoConnect) {
                 saveSession(null);
             }
         }
-    }, [activeEnv?.id]);
+    }, [activeEnv?.id, autoConnect]);
 
     useEffect(() => {
         getCommerceTargets()
@@ -176,7 +176,7 @@ export function useCommerceSession() {
     const profileAttempt = useRef('');
 
     useEffect(() => {
-        if (!session || !isCiamLoggedIn(session) || session.email) {
+        if (!autoConnect || !session || !isCiamLoggedIn(session) || session.email) {
             return;
         }
         const key = `${session.token || ''}:${session.userId || ''}`;
@@ -203,9 +203,10 @@ export function useCommerceSession() {
         return () => {
             cancelled = true;
         };
-    }, [session?.token, session?.userId, session?.email]);
+    }, [autoConnect, session?.token, session?.userId, session?.email]);
 
     useEffect(() => {
+        if (!autoConnect) return;
         const selected = readHubCommerceChannel(env);
         if (session?.token) {
             const tokenChannel = channelOfSession(session);
@@ -239,7 +240,7 @@ export function useCommerceSession() {
         return () => {
             cancelled = true;
         };
-    }, [env, channel, session?.token, session?.clientId]);
+    }, [autoConnect, env, channel, session?.token, session?.clientId]);
 
     const continueAsGuest = async () => {
         setBusy(true);

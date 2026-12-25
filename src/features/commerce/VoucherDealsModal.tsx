@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Ticket, X } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import {
@@ -83,6 +83,9 @@ export function VoucherDealsModal({
     const [totalPages, setTotalPages] = useState(1);
     const [pageSize, setPageSize] = useState(loadVoucherDealsPageSize);
     const [applyRace, setApplyRace] = useState<{ code: string; display: string } | null>(null);
+    // React StrictMode replays mount effects in development. Keep the initial
+    // request idempotent so opening the wallet does not issue two OCC calls.
+    const initialLoadKey = useRef<string | null>(null);
 
     const load = async (currentPage = 0, size = pageSize) => {
         setBusy(true);
@@ -112,6 +115,11 @@ export function VoucherDealsModal({
     };
 
     useEffect(() => {
+        const key = `${session.token}|${session.cartId}`;
+        if (initialLoadKey.current === key) {
+            return;
+        }
+        initialLoadKey.current = key;
         void load(0);
     }, [session.token, session.cartId]);
 

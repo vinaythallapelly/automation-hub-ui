@@ -80,6 +80,9 @@ export const CommerceOrders: React.FC<{ kind?: 'active' | 'history' }> = ({ kind
     const { session } = hook;
     const [params] = useSearchParams();
     const [orders, setOrders] = useState<Array<Record<string, unknown>>>([]);
+    const [historyPage, setHistoryPage] = useState(0);
+    const [hasMore, setHasMore] = useState(false);
+    const requestSeq = useRef(0);
     const [occUrl, setOccUrl] = useState('');
     const [busy, setBusy] = useState(false);
     const [returning, setReturning] = useState(kind === 'active' && isPaymentReturn(params));
@@ -90,23 +93,36 @@ export const CommerceOrders: React.FC<{ kind?: 'active' | 'history' }> = ({ kind
         ? 'GET /users/{userId}/orders'
         : 'GET /users/{userId}/active-orders';
 
-    const load = async () => {
+    const load = async (page = 0) => {
         if (!session) {
             return [];
         }
+        const request = ++requestSeq.current;
         setBusy(true);
-        setOrders([]);
-        setOccUrl('');
+        if (page === 0) {
+            setOrders([]);
+            setOccUrl('');
+            setHasMore(false);
+        }
         try {
             const result = kind === 'history'
-                ? await commerceOrders(session)
+                ? await commerceOrders(session, page)
                 : await commerceActiveOrders(session);
+            if (request !== requestSeq.current) {
+                return [];
+            }
             const list = asOrders(result);
+            const pagination = result.pagination as { totalPages?: number; numberOfPages?: number } | undefined;
+            setHasMore(kind === 'history' && page + 1 < (pagination?.totalPages ?? pagination?.numberOfPages ?? 0));
+            setHistoryPage(page);
             setOccUrl(String(result.occUrl || result.occPath || ''));
-            setOrders(list);
+            setOrders(current => page === 0 ? list : [...current, ...list.filter(order =>
+                !current.some(existing => existing.code === order.code))]);
             return list;
         } finally {
-            setBusy(false);
+            if (request === requestSeq.current) {
+                setBusy(false);
+            }
         }
     };
 
@@ -200,6 +216,12 @@ export const CommerceOrders: React.FC<{ kind?: 'active' | 'history' }> = ({ kind
                     orders.map(order => (
                         <OrderListCard key={String(order.code)} order={order} listPath={listPath} />
                     ))
+                )}
+                {hasMore && (
+                    <button type="button" disabled={busy} className="rounded-lg border px-3 py-2 text-xs font-semibold"
+                        onClick={() => void load(historyPage + 1).catch(error => toast.error(`${title} failed`, parseCommerceError(error)))}>
+                        {busy ? 'Loading…' : 'Load more orders'}
+                    </button>
                 )}
             </div>
         </CommerceFrame>

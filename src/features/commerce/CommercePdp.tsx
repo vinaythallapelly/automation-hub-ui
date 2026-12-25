@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { Minus, Plus } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
@@ -16,14 +17,15 @@ import {
     cartIdFrom,
     cartSwitchMessage,
     ensureCartForMode,
-    ensureCommerceCart,
-    isCartNotFoundError,
     channelPrice,
     channelsForMode,
     collectVariantLeaves,
     commerceAddEntry,
     commerceAddShopTogetherEntry,
     commerceProduct,
+    commerceProductOffer,
+    commerceProductInventory,
+    commerceProductSelection,
     defaultCheckoutType,
     isCiamLoggedIn,
     loadOccFields,
@@ -38,7 +40,8 @@ import {
     remainingStock,
     saveCartView,
     sgdMoney,
-    TRAVELLER_POINTS
+    TRAVELLER_POINTS,
+    NON_TRAVELLER_POINTS
 } from './commerceApi';
 import { HUB_FIELDS_CHANGED_EVENT, HUB_LANG_CHANGED_EVENT } from '../../lib/hubEnv';
 import { RankingPill } from './ProductRankMarks';
@@ -67,7 +70,13 @@ export const CommercePdp: React.FC = () => {
     const { session, setSession } = hook;
     const [params] = useSearchParams();
     const code = params.get('code') || localStorage.getItem(COMMERCE_PRODUCT_KEY) || '';
+    const collection = params.get('p_collection') || params.get('p-collection') || '';
+    const seller = params.get('p_seller') || '';
+    const color = params.get('p_color') || '';
     const [product, setProduct] = useState<ProductHit | null>(null);
+    const [loadedCode, setLoadedCode] = useState('');
+    const [inventoryWarning, setInventoryWarning] = useState(false);
+    const [filteredOffers, setFilteredOffers] = useState<{ variantCode: string; offers: CagOffer[] } | null>(null);
     const [busy, setBusy] = useState(false);
     const [fields, setFields] = useState(loadOccFields);
     const [langTick, setLangTick] = useState(0);
@@ -96,24 +105,73 @@ export const CommercePdp: React.FC = () => {
         }
         let cancelled = false;
         setBusy(true);
-        commerceProduct(session, code, fields)
-            .then(data => {
-                if (cancelled) {
-                    return;
-                }
-                const parsed = asProduct(data);
-                setProduct(parsed);
-                const leaves = collectVariantLeaves(parsed);
-                setVariantCode(leaves[0]?.code || parsed?.code || code);
-                setOfferCode(leaves[0]?.offers[0]?.code || '');
-                setQty(1);
-                setImageIndex(0);
-                localStorage.setItem(COMMERCE_PRODUCT_KEY, code);
-            })
-            .catch(error => toast.error('PDP failed', parseCommerceError(error)))
+        setLoadedCode('');
+        setInventoryWarning(false);
+        setFilteredOffers(null);
+        const splitFilter = (value: string) => value.split(',').map(item => item.trim()).filter(Boolean);
+        const filters = {
+            collectionPoints: splitFilter(collection),
+            sellerTypes: splitFilter(seller),
+            colorTypes: splitFilter(color)
+        };
+        const inventoryPoints = filters.collectionPoints.length ? filters.collectionPoints
+            : loadShopperMode() === 'nonTraveller' ? [...NON_TRAVELLER_POINTS] : ['HOMEDELIVERYTRAVELLER', 'ARRIVAL', 'DEPARTURE'];
+        const hasFilters = filters.collectionPoints.length || filters.sellerTypes.length || filters.colorTypes.length;
+        void Promise.allSettled([
+            commerceProduct(session, code, fields),
+            commerceProductInventory(session, code, inventoryPoints),
+            hasFilters ? commerceProductSelection(session, code, filters) : Promise.resolve(undefined)
+        ]).then(([detailsResult, inventoryResult, selectionResult]) => {
+            if (cancelled) {
+                return;
+            }
+            const details = detailsResult.status === 'fulfilled' ? asProduct(detailsResult.value) : null;
+            const inventory = inventoryResult.status === 'fulfilled' ? asProduct(inventoryResult.value) : null;
+            const selection = selectionResult.status === 'fulfilled' ? selectionResult.value : undefined;
+            if (!details?.code && !inventory?.code) {
+                setProduct(null);
+                toast.error('PDP failed', detailsResult.status === 'rejected' ? parseCommerceError(detailsResult.reason) : 'No product returned.');
+                return;
+            }
+            const parsed: ProductHit = {
+                ...(inventory || {}),
+                ...(details || {}),
+                code: details?.code || inventory?.code || code,
+                offers: inventory?.offers ?? details?.offers,
+                variantOptions: inventory?.variantOptions ?? details?.variantOptions
+            };
+            const preferredVariant = selection?.selectedVariant || inventory?.selectedVariant;
+            const preferredOffer = selection?.selectedOffer || inventory?.selectedOffer;
+            const channel = selection?.selectedChannel || inventory?.selectedChannel;
+            let leaves = collectVariantLeaves(parsed);
+            const matchingOffers = selection?.offers?.filter(offer => !offer.productCode || offer.productCode === preferredVariant);
+            if (preferredVariant && matchingOffers?.length && !leaves.some(leaf => leaf.code === preferredVariant)) {
+                parsed.variantOptions = [...(parsed.variantOptions || []), { code: preferredVariant, offers: matchingOffers }];
+                leaves = collectVariantLeaves(parsed);
+            }
+            const preferred = leaves.find(leaf => leaf.code === preferredVariant)
+                || leaves.find(leaf => leaf.offers.some(offer => offer.code === preferredOffer));
+            const selectedLeaf = preferred || leaves[0];
+            const defaultVariant = selectedLeaf?.code || parsed.code;
+            const filtered = selection?.offers?.filter(offer => !offer.productCode || offer.productCode === defaultVariant);
+            const initialOffers = filtered?.length ? filtered : selectedLeaf?.offers;
+            const selectedOffer = initialOffers?.find(offer => offer.code === preferredOffer) || initialOffers?.[0];
+            setFilteredOffers(filtered?.length ? { variantCode: defaultVariant, offers: filtered } : null);
+            setProduct(parsed);
+            setLoadedCode(code);
+            setInventoryWarning(inventoryResult.status === 'rejected' || selectionResult.status === 'rejected');
+            setVariantCode(defaultVariant);
+            setOfferCode(selectedOffer?.code || '');
+            if (channel && selectedOffer?.channelPrices?.some(price => price.channelCode === channel)) {
+                setCheckoutType(channel as CheckoutType);
+            }
+            setQty(1);
+            setImageIndex(0);
+            localStorage.setItem(COMMERCE_PRODUCT_KEY, code);
+        })
             .finally(() => { if (!cancelled) setBusy(false); });
         return () => { cancelled = true; };
-    }, [session?.token, code, fields, langTick]);
+    }, [session?.token, code, collection, seller, color, fields, langTick]);
 
     useEffect(() => {
         if (!session || !isCiamLoggedIn(session)) {
@@ -139,7 +197,9 @@ export const CommercePdp: React.FC = () => {
 
     const leaves = collectVariantLeaves(product);
     const variant = leaves.find(leaf => leaf.code === variantCode) || leaves[0];
-    const modeOffers = offersForMode(variant?.offers || [], mode);
+    const availableOffers = filteredOffers?.variantCode === (variant?.code || product?.code)
+        ? filteredOffers?.offers : variant?.offers;
+    const modeOffers = offersForMode(availableOffers || [], mode);
     const types = channelsForMode(modeOffers, mode);
     const selectedType = types.includes(checkoutType) ? checkoutType : preferredCheckoutType(types, mode);
     const weShopPoint = (weShop?.collectionPoint || weShop?.checkoutType) as CheckoutType | undefined;
@@ -149,7 +209,16 @@ export const CommercePdp: React.FC = () => {
         const channels = (offer.channelPrices || []).map(channel => channel.channelCode);
         return Boolean(selectedType) && channels.includes(selectedType);
     });
-    const offer: CagOffer | undefined = typedOffers.find(item => item.code === offerCode) || typedOffers[0];
+    const listedOffer = typedOffers.find(item => item.code === offerCode) || typedOffers[0];
+    const offerDetails = useQuery({
+        queryKey: ['storefront-offer', session?.env, session?.channel, session?.userId, langTick, listedOffer?.code],
+        queryFn: () => commerceProductOffer(session!, listedOffer!.code),
+        enabled: Boolean(session && loadedCode === code && listedOffer?.code),
+        retry: false
+    });
+    const offer: CagOffer | undefined = listedOffer && offerDetails.data?.code === listedOffer.code
+        ? { ...listedOffer, ...offerDetails.data }
+        : listedOffer;
     const channel = selectedType ? channelPrice(offer, selectedType) : undefined;
     const price = sgdMoney(channel?.price) || offer?.price || product?.price;
     const origin = sgdMoney(channel?.originPrice) || offer?.originPrice || product?.originPrice;
@@ -161,7 +230,7 @@ export const CommercePdp: React.FC = () => {
     const off = percentOff(price, origin);
     const labels = offer?.potentialPromotionLabels || product?.potentialPromotionLabels || [];
     const crumbs = (product?.categories || []).map(category => category.name).filter(Boolean);
-    const inStock = offer?.stockStatus !== 'outOfStock' && stock !== 0;
+    const inStock = !offer?.outOfStock && offer?.stockStatus !== 'outOfStock' && stock !== 0;
     const maxQty = stock != null && stock > 0 ? stock : 99;
 
     useEffect(() => {
@@ -193,28 +262,11 @@ export const CommercePdp: React.FC = () => {
         }
         setBusy(true);
         try {
-            let current = (await ensureCartForMode(session, mode)).session;
+            const current = (await ensureCartForMode(session, mode)).session;
             setSession(current);
-            try {
-                const added = await commerceAddEntry(current, offer.code, qty, selectedType);
-                const cartId = cartIdFrom(added, current.userId);
-                if (cartId && cartId !== current.cartId) {
-                    current = { ...current, cartId };
-                    setSession(current);
-                }
-            } catch (error) {
-                if (!isCartNotFoundError(error)) {
-                    throw error;
-                }
-                current = (await ensureCommerceCart({ ...current, cartId: 'current' })).session;
-                setSession(current);
-                const added = await commerceAddEntry(current, offer.code, qty, selectedType);
-                const cartId = cartIdFrom(added, current.userId);
-                if (cartId) {
-                    current = { ...current, cartId };
-                    setSession(current);
-                }
-            }
+            const added = await commerceAddEntry(current, offer.code, qty, selectedType, undefined, undefined, true);
+            const cartId = cartIdFrom(added, current.userId);
+            setSession(cartId ? { ...current, cartId } : current);
             toast.success('Added to cart', `${offer.code} × ${qty} / ${selectedType}`);
         } catch (error) {
             toast.error('Add failed', parseCommerceError(error));
@@ -316,6 +368,8 @@ export const CommercePdp: React.FC = () => {
                                 <div>
                                     <h3 className="text-lg font-bold leading-snug">{product.name || product.code}</h3>
                                     <p className="text-[11px] font-mono text-muted-foreground">{variant?.code || product.code}</p>
+                                    {inventoryWarning && <p role="status" className="text-xs text-muted-foreground">Some live inventory or filter details could not be refreshed.</p>}
+                                    {offerDetails.isError && <p role="status" className="text-xs text-muted-foreground">Live offer refresh failed. Showing the product response.</p>}
                                 </div>
                                 <RankingPill ranking={productRanking(product)} />
                                 {typeof crPoints === 'number' && crPoints > 0 && (

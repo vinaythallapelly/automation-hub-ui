@@ -27,7 +27,7 @@ export interface TestSuite {
 
 export interface TestStep {
   name: string;
-  status: 'passed' | 'failed' | 'queued' | 'running';
+  status: 'passed' | 'failed' | 'queued' | 'running' | 'blocked';
   duration_ms: number;
   error?: string;
   logs?: string;
@@ -43,7 +43,7 @@ export interface TestRun {
   suite_name: string;
   environment_id: string;
   environment_name: string;
-  status: 'queued' | 'running' | 'passed' | 'failed' | 'cancelled' | 'error';
+  status: 'queued' | 'running' | 'passed' | 'failed' | 'cancelled' | 'blocked' | 'error';
   progress: number;
   total_tests: number;
   passed_tests: number;
@@ -55,6 +55,8 @@ export interface TestRun {
   triggered_by: 'manual' | 'scheduler' | 'api' | 'webhook';
   logs: string;
   error_message?: string;
+  canRerun?: boolean;
+  settings?: { label: string; value: string }[];
   steps: TestStep[];
 }
 

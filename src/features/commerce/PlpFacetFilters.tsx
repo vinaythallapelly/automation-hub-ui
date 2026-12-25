@@ -5,7 +5,6 @@ import {
     SearchFacet,
     appendFacet,
     clearPlpFacets,
-    facetQueryValue,
     facetTitle,
     facetValueCodes,
     isCategoryFacetSelected,
@@ -38,13 +37,13 @@ function FacetNode({
     depth: number;
 }) {
     const children = value.facetValueData || [];
-    const isCategory = /category/i.test(facetCode);
+    const isCategory = facetCode === 'cagCategory';
     const selected = isCategory
         ? isCategoryFacetSelected(query, value.code)
-        : selectedFacetValues(query, facetCode).includes(value.code) || Boolean(value.selected);
+        : value.code.split(',').every(code => selectedFacetValues(query, facetCode).includes(code.trim()));
     const nextQuery = isCategory
         ? toggleCategoryFacet(query, value.code)
-        : (facetQueryValue(value) || appendFacet(query, facetCode, value.code));
+        : appendFacet(query, facetCode, value.code);
     const canCollapse = children.length > 0 && (isCategory ? depth <= 1 : true);
     const [open, setOpen] = useState(() => (isCategory ? categoryTreeSelected(value, query) : depth === 0));
 
@@ -171,20 +170,26 @@ function PriceFacet({
     onPick: (solrQuery: string) => void;
 }) {
     const selected = selectedFacetValues(query, facet.code)[0] || '';
-    const parsed = selected.match(/\[?\s*(\d+(?:\.\d+)?)\s+TO\s+(\d+(?:\.\d+)?)\s*\]?/i);
+    const parsed = selected.match(/^(-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)$/)
+        || selected.match(/\[?\s*(\d+(?:\.\d+)?)\s+TO\s+(\d+(?:\.\d+)?)\s*\]?/i);
+    const unit = facet.code === 'price' ? ' S$' : '';
     const [min, setMin] = useState(parsed?.[1] || '0');
     const [max, setMax] = useState(parsed?.[2] || '10000');
+    useEffect(() => {
+        setMin(parsed?.[1] || '0');
+        setMax(parsed?.[2] || '10000');
+    }, [selected]);
     return (
         <div className="space-y-3">
             <div className="flex items-end gap-2">
                 <label className="flex-1 space-y-1">
-                    <span className="text-[10px] text-muted-foreground">Min S$</span>
-                    <input value={min} onChange={e => setMin(e.target.value.replace(/[^\d.]/g, ''))} className="w-full p-2 text-xs border rounded-lg" />
+                    <span className="text-[10px] text-muted-foreground">Min{unit}</span>
+                    <input value={min} onChange={e => setMin(e.target.value.replace(/[^\d.-]/g, ''))} className="w-full p-2 text-xs border rounded-lg" />
                 </label>
                 <span className="text-[10px] text-muted-foreground pb-2">to</span>
                 <label className="flex-1 space-y-1">
-                    <span className="text-[10px] text-muted-foreground">Max S$</span>
-                    <input value={max} onChange={e => setMax(e.target.value.replace(/[^\d.]/g, ''))} className="w-full p-2 text-xs border rounded-lg" />
+                    <span className="text-[10px] text-muted-foreground">Max{unit}</span>
+                    <input value={max} onChange={e => setMax(e.target.value.replace(/[^\d.-]/g, ''))} className="w-full p-2 text-xs border rounded-lg" />
                 </label>
             </div>
             <button
@@ -192,7 +197,7 @@ function PriceFacet({
                 onClick={() => onPick(withPriceRange(query, facet.code, Number(min) || 0, Number(max) || 0))}
                 className="w-full px-3 py-2 bg-primary text-primary-foreground text-[11px] font-bold rounded-lg"
             >
-                Apply price
+                Apply range
             </button>
             <FacetValueList facet={facet} query={query} onPick={onPick} />
         </div>

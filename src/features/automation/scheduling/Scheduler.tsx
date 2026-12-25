@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   Calendar, Clock, Play, Plus, Power, PowerOff, Trash2, Workflow
 } from 'lucide-react';
@@ -7,7 +7,7 @@ import { ScheduledJob } from '../../../lib/base44';
 import { toast } from '../../../components/ui/Toast';
 import { useApp } from '../../../components/AppContext';
 import { TableSkeleton } from '../../../components/ui/Skeleton';
-import { getSuites, HubSuite } from '../suites/suiteApi';
+import { defaultRunSettings, effectiveSettings, getRunTargets, getSuiteSteps, getSuites, type SuiteRunOptions, HubSuite } from '../suites/suiteApi';
 import { getEnvironments } from '../../../api/systemApi';
 import { createSchedule, deleteSchedule, getSchedules, runScheduleNow, toggleSchedule, updateSchedule } from './scheduleApi';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -36,6 +36,7 @@ type LastResult = {
   stopped?: boolean;
   error?: string;
   detail?: string;
+  runId?: string;
   items?: {
     processCode?: string;
     from?: string;
@@ -59,16 +60,20 @@ function parseLastResult(raw?: string): LastResult | null {
 export const Scheduler: React.FC = () => {
   const { activeEnv } = useApp();
   const queryClient = useQueryClient();
-  const [createOpen, setCreateOpen] = useState(false);
+  const location = useLocation();
+  const draft = location.state as { suiteCode?: string; runSettings?: SuiteRunOptions } | null;
+  const [runSettings, setRunSettings] = useState<SuiteRunOptions>(draft?.runSettings ?? defaultRunSettings);
+  const runTargets = useQuery({ queryKey: ['run-targets'], queryFn: getRunTargets });
+  const [createOpen, setCreateOpen] = useState(!!draft?.suiteCode);
   const [name, setName] = useState('');
-  const [jobKind, setJobKind] = useState<JobKind>('RETURN_PROCESS_V4');
-  const [selectedSuiteId, setSelectedSuiteId] = useState('');
+  const [jobKind, setJobKind] = useState<JobKind>('SUITE');
+  const [selectedSuiteId, setSelectedSuiteId] = useState(draft?.suiteCode ?? '');
   const [selectedEnvId, setSelectedEnvId] = useState('local');
-  const [cronExpression, setCronExpression] = useState('*/30 * * * * *');
+  const [cronExpression, setCronExpression] = useState('0 * * * *');
   const [maxPerRun, setMaxPerRun] = useState(5);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const { data: jobs = [], isLoading: isLoadingJobs } = useQuery<ScheduledJob[]>({
+  const { data: jobs = [], isLoading: isLoadingJobs, isError: jobsError, refetch: refetchJobs } = useQuery<ScheduledJob[]>({
     queryKey: ['schedules'],
     queryFn: getSchedules,
     refetchInterval: query => {
@@ -82,6 +87,13 @@ export const Scheduler: React.FC = () => {
     queryFn: getSuites
   });
 
+  const suiteSteps = useQuery({
+    queryKey: ['suite-steps', selectedSuiteId],
+    queryFn: () => getSuiteSteps(selectedSuiteId),
+    enabled: createOpen && jobKind === 'SUITE' && !!selectedSuiteId,
+  });
+  const needsProduct = suiteSteps.data?.some(step =>
+    step.actionCode === 'FIND_STOREFRONT_PRODUCT' && !step.parameters?.sku && !step.parameters?.skuKey);
   const { data: environments = [] } = useQuery({
     queryKey: ['environments'],
     queryFn: getEnvironments
@@ -141,7 +153,8 @@ export const Scheduler: React.FC = () => {
   const createJobMutation = useMutation({
     mutationFn: createSchedule,
     onSuccess: (data) => {
-      toast.success(`Scheduled "${data.name}"`, `Next run ${formatDateTime(data.next_run_at)}`);
+      toast.success(`Schedule saved for "${data.name}"`,
+        data.is_active ? `Next run ${formatDateTime(data.next_run_at)}` : 'Enable it when you are ready for recurring runs.');
       queryClient.invalidateQueries({ queryKey: ['schedules'] });
       setCreateOpen(false);
       setName('');
@@ -187,11 +200,17 @@ export const Scheduler: React.FC = () => {
       toast.warning('Select a test suite');
       return;
     }
+    if (jobKind === 'SUITE' && (!suiteSteps.isSuccess || (needsProduct && !/^[A-Za-z0-9_-]+$/.test(runSettings.productCode?.trim() ?? '')))) {
+      toast.warning(needsProduct ? 'Enter a valid test product code' : 'Wait for the suite steps to load');
+      return;
+    }
     createJobMutation.mutate({
       name: name.trim(),
       jobKind,
       suiteId: jobKind === 'SUITE' ? selectedSuiteId : undefined,
-      environment: selectedEnvId || activeEnv?.id || 'local',
+      environment: jobKind === 'SUITE' ? 'UAT' : selectedEnvId || activeEnv?.id || 'local',
+      active: jobKind !== 'SUITE',
+      runSettings: jobKind === 'SUITE' ? { ...runSettings, headless: true, inspectionSeconds: 0 } : undefined,
       cronExpression,
       maxPerRun: jobKind === 'RETURN_PROCESS_V4' ? maxPerRun : undefined
     });
@@ -227,11 +246,12 @@ export const Scheduler: React.FC = () => {
         </div>
         <button
           onClick={() => {
-            if (suites.length > 0) setSelectedSuiteId(suites[0].suiteCode);
+            setSelectedSuiteId('');
+            setRunSettings(defaultRunSettings);
             setSelectedEnvId(activeEnv?.id || environments[0]?.id || 'local');
-            setJobKind('RETURN_PROCESS_V4');
-            setName('Failed return-process-v4 next action');
-            setCronExpression('*/30 * * * * *');
+            setJobKind('SUITE');
+            setName('');
+            setCronExpression('0 * * * *');
             setCreateOpen(true);
           }}
           className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/95 shadow-md shadow-primary/20"
@@ -256,6 +276,10 @@ export const Scheduler: React.FC = () => {
 
       {isLoadingJobs ? (
         <TableSkeleton rows={4} />
+      ) : jobsError && jobs.length === 0 ? (
+        <p role="alert" className="text-sm text-rose-500">
+          Could not load schedules. <button className="underline" onClick={() => void refetchJobs()}>Retry</button>
+        </p>
       ) : jobs.length === 0 ? (
         <div className="border border-dashed rounded-xl p-12 text-center flex flex-col items-center justify-center bg-card/20">
           <Calendar className="w-10 h-10 text-muted-foreground/45 stroke-[1.5]" />
@@ -404,6 +428,12 @@ export const Scheduler: React.FC = () => {
                             {result.detail && !result.items?.length ? (
                               <p className="text-xs text-muted-foreground">{result.detail}</p>
                             ) : null}
+                            {result.runId && (
+                              <Link className="text-xs font-semibold text-primary hover:underline"
+                                to={`/automation/runs?run=${encodeURIComponent(result.runId)}`}>
+                                View {result.runId} in Runs History
+                              </Link>
+                            )}
                             {result.items?.length ? (
                               <ul className="space-y-1">
                                 {result.items.map((item, index) => (
@@ -450,7 +480,7 @@ export const Scheduler: React.FC = () => {
               <p className="text-[11px] text-muted-foreground mt-0.5">
                 {jobKind === 'RETURN_PROCESS_V4'
                   ? 'Picks ERROR cag-return-process-v4 only and starts the next action. Suspend the job to stop it.'
-                  : 'automation-be will enqueue the suite when the cron matches.'}
+                  : 'The suite uses the backend’s configured storefront. Enable the schedule after saving to start recurring runs.'}
               </p>
             </div>
             <form onSubmit={handleCreateJob} className="space-y-3.5">
@@ -469,7 +499,7 @@ export const Scheduler: React.FC = () => {
                 <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Name</label>
                 <input
                   type="text"
-                  placeholder="e.g. Failed return-process-v4 next action"
+                  placeholder={jobKind === 'SUITE' ? 'e.g. Hourly storefront smoke checks' : 'e.g. Failed return-process-v4 next action'}
                   value={name}
                   onChange={e => setName(e.target.value)}
                   className="w-full p-2 text-xs border rounded-lg bg-background"
@@ -480,11 +510,15 @@ export const Scheduler: React.FC = () => {
                   <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Suite</label>
                   <select
                     value={selectedSuiteId}
-                    onChange={e => setSelectedSuiteId(e.target.value)}
+                    onChange={e => {
+                      setSelectedSuiteId(e.target.value);
+                      const selected = suites.find(suite => suite.suiteCode === e.target.value);
+                      setRunSettings({ ...selected?.runSettings, ...effectiveSettings(selected?.runSettings) });
+                    }}
                     className="w-full p-2 text-xs border rounded-lg bg-background"
                   >
                     <option value="" disabled>Select suite…</option>
-                    {suites.map(suite => (
+                    {suites.filter(suite => suite.active !== false && suite.stepCount !== 0 && (!suite.duplicateOf || suite.suiteCode === selectedSuiteId)).map(suite => (
                       <option key={suite.suiteId} value={suite.suiteCode}>{suite.suiteName} ({suite.suiteCode})</option>
                     ))}
                   </select>
@@ -502,7 +536,7 @@ export const Scheduler: React.FC = () => {
                   />
                 </div>
               )}
-              <div className="space-y-1">
+              {jobKind === 'RETURN_PROCESS_V4' && <div className="space-y-1">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Environment</label>
                 <select
                   value={selectedEnvId}
@@ -513,7 +547,46 @@ export const Scheduler: React.FC = () => {
                     <option key={env.id} value={env.id}>{env.name}</option>
                   ))}
                 </select>
-              </div>
+              </div>}
+              {jobKind === 'SUITE' && needsProduct && (
+                <label className="block text-sm">Test product code
+                  <input required className="mt-1 w-full rounded-lg border bg-background p-2 text-sm"
+                    value={runSettings.productCode ?? ''} onChange={e => setRunSettings({ ...runSettings, productCode: e.target.value })} />
+                </label>
+              )}
+              {jobKind === 'SUITE' && (
+                <details className="space-y-2 rounded-lg border p-2">
+                  <summary className="cursor-pointer text-sm">Run settings · headless</summary>
+                  {([
+                    ['Storefront', 'storefrontTarget', 'storefronts'],
+                    ['SAP HAC', 'hacTarget', 'hac'],
+                    ['SAP Backoffice', 'backofficeTarget', 'backoffice'],
+                  ] as const).map(([label, key, group]) => (
+                    <label className="block text-xs" key={key}>{label}
+                      <select className="ml-3 rounded border bg-background p-1" value={runSettings[key] ?? 'configured'}
+                        onChange={e => setRunSettings({ ...runSettings, [key]: e.target.value })}>
+                        {Object.entries(runTargets.data?.[group] ?? { configured: 'Configured default' })
+                          .map(([id, url]) => <option key={id} value={id}>{id.toUpperCase()} · {url}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                  <label className="block text-xs">Screenshots
+                    <select className="ml-3 rounded border bg-background p-1" value={runSettings.screenshotMode ?? 'FAILURE'}
+                      onChange={e => setRunSettings({ ...runSettings, screenshotMode: e.target.value as SuiteRunOptions['screenshotMode'] })}>
+                      <option value="FAILURE">On failure</option><option value="ALL">Every step</option><option value="OFF">Off</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs">Video
+                    <select className="ml-3 rounded border bg-background p-1"
+                      value={runSettings.captureVideo === false ? 'OFF' : runSettings.retainVideoOnFailure !== false ? 'FAILURE' : 'ALL'}
+                      onChange={e => setRunSettings({ ...runSettings, captureVideo: e.target.value !== 'OFF', retainVideoOnFailure: e.target.value === 'FAILURE' })}>
+                      <option value="FAILURE">On failure</option><option value="ALL">Every run</option><option value="OFF">Off</option>
+                    </select>
+                  </label>
+                  <label className="text-xs"><input type="checkbox" checked={runSettings.captureLogs ?? true}
+                    onChange={e => setRunSettings({ ...runSettings, captureLogs: e.target.checked })} /> Step logs</label>
+                </details>
+              )}
               <div className="space-y-1">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Cron</label>
                 <select

@@ -1,4 +1,5 @@
 import { hubFetch, hubJson } from '../../../api/client';
+import type { SuiteRunOptions } from '../suites/suiteApi';
 import { ScheduledJob } from '../../../lib/base44';
 
 export type HubSchedule = {
@@ -49,6 +50,8 @@ export async function createSchedule(input: {
     environment?: string;
     cronExpression: string;
     maxPerRun?: number;
+    active?: boolean;
+    runSettings?: SuiteRunOptions;
 }): Promise<ScheduledJob> {
     const created = await hubJson<HubSchedule>('/api/schedules', {
         method: 'POST',
@@ -59,7 +62,8 @@ export async function createSchedule(input: {
             environment: input.environment || 'UAT',
             cronExpression: input.cronExpression,
             maxPerRun: input.maxPerRun,
-            active: true
+            active: input.active ?? true,
+            runSettings: input.runSettings
         })
     });
     return mapJob(created);

@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Minus, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Minus, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
 import { CommerceFrame, ShopperModeToggle } from './CommerceFrame';
@@ -17,6 +17,7 @@ import {
     asPwps,
     cartEntrySelected,
     cartGroupTitle,
+    cartIdFrom,
     bagCountForShopperMode,
     bagCountShopTogether,
     CartView,
@@ -24,6 +25,7 @@ import {
     cartLineQty,
     cartSwitchMessage,
     commerceAddEntry,
+    commerceGetCart,
     commerceRemoveShopTogetherEntry,
     commerceShopTogetherCart,
     commerceShopTogetherQty,
@@ -67,17 +69,41 @@ export const CommerceCart: React.FC = () => {
     const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
     const togetherView = view === 'shopTogether';
     const travelMode = view === 'nonTraveller' ? 'nonTraveller' : 'traveller';
+    const partialRead = useRef('');
     const weShopRole = weShop?.shopper ? 'shopper' : 'buyer';
 
-    const refresh = async (nextView = view) => {
+    const refresh = async (nextView = view, refreshPricing = false, opening = false) => {
         if (!session) {
             return;
         }
         setBusy(true);
         try {
             const bound = await ensureCartForMode(session, nextView === 'nonTraveller' ? 'nonTraveller' : 'traveller');
-            setSession(bound.session);
-            const nextBags = asCart(bound.cart);
+            const cartKey = JSON.stringify([bound.session.env, bound.session.userId, bound.session.cartId, nextView]);
+            const partialCheckout = opening && nextView !== 'shopTogether' && partialRead.current !== cartKey;
+            if (partialCheckout) {
+                partialRead.current = cartKey;
+            }
+            let latest = bound.cart;
+            try {
+                if (nextView !== 'shopTogether' && bound.session.cartId) {
+                    latest = await commerceGetCart(bound.session, { storefrontCart: true, refreshCart: refreshPricing, partialCheckout });
+                }
+            } catch (error) {
+                if (partialCheckout && partialRead.current === cartKey) {
+                    partialRead.current = '';
+                }
+                throw error;
+            }
+            const nextBags = asCart(latest);
+            const returnedId = cartIdFrom(nextBags, bound.session.userId) || bound.session.cartId;
+            if (partialCheckout && partialRead.current === cartKey) {
+                partialRead.current = JSON.stringify([bound.session.env, bound.session.userId, returnedId, nextView]);
+            }
+            if (nextView === 'shopTogether') {
+                partialRead.current = '';
+            }
+            setSession({ ...bound.session, cartId: returnedId });
             setBagsCart(nextBags);
             if (nextView === 'shopTogether') {
                 if (!isCiamLoggedIn(bound.session)) {
@@ -118,7 +144,7 @@ export const CommerceCart: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        void refresh();
+        void refresh(view, false, true);
     }, [session?.token, session?.cartId, langTick, view]);
 
     const groups = asCartGroups(cart);
@@ -256,7 +282,7 @@ export const CommerceCart: React.FC = () => {
         }
         setBusy(true);
         try {
-            await commercePatchQty(session, entryNumber, quantity);
+            await commercePatchQty(session, entryNumber, quantity, entry.specificDeliveryType, true);
             await refresh();
         } catch (error) {
             toast.error('Update failed', parseCommerceError(error));
@@ -302,7 +328,7 @@ export const CommerceCart: React.FC = () => {
         const checkoutType = pwpCheckoutType(campaign, types, travelMode);
         setBusy(true);
         try {
-            await commerceAddEntry(session, offer.code, 1, checkoutType, campaign.code);
+            await commerceAddEntry(session, offer.code, 1, checkoutType, campaign.code, undefined, true);
             toast.success('PWP added', `${offer.productName || offer.code} / ${checkoutType}`);
             await refresh();
         } catch (error) {
@@ -326,19 +352,10 @@ export const CommerceCart: React.FC = () => {
                             shopTogether: shopTogetherCount
                         }}
                     />
-                    <button onClick={() => void refresh()} className="text-[10px] font-bold flex items-center gap-1">
+                    <button onClick={() => void refresh(view, true)} className="text-[10px] font-bold flex items-center gap-1">
                         <RefreshCw className="w-3 h-3" /> Refresh
                     </button>
                 </div>
-                {view === 'traveller' && (
-                    <section className="rounded-xl border border-amber-500/30 bg-amber-50/80 dark:bg-amber-950/30 p-4 space-y-1">
-                        <h3 className="text-sm font-bold">Travel advisory</h3>
-                        <p className="text-[11px] text-muted-foreground">
-                            Traveller collection and delivery follow your flight times. Check cut-off times before you fly.
-                            Content is managed in AEM; this hub shows the latest configured traveller advisory for the TR bag.
-                        </p>
-                    </section>
-                )}
                 {view === 'nonTraveller' && (
                     <p className="text-xs text-muted-foreground">This is for delivery in Singapore only.</p>
                 )}
@@ -668,42 +685,57 @@ function PwpRail({
     onAdd: (offer: PwpOffer) => void;
     compact?: boolean;
 }) {
+    const [expanded, setExpanded] = useState(false);
     const offers = campaign.pwpOffers || [];
     if (!offers.length) {
         return null;
     }
+    const title = campaign.name || campaign.code || 'Purchase with purchase';
     return (
         <section className="border rounded-xl bg-card p-4 space-y-3">
-            <div>
-                <p className="text-[10px] font-bold uppercase text-fuchsia-700">Purchase with purchase</p>
-                <h3 className="text-sm font-bold">{campaign.name || campaign.code}</h3>
-                {campaign.description && <p className="text-[11px] text-muted-foreground">{campaign.description}</p>}
-                {campaign.minimumSpend && (
-                    <p className="text-[11px] text-muted-foreground">
-                        Min spend {money(campaign.minimumSpend)} {campaign.minimumSpendMet ? '· eligible' : '· not met'}
-                    </p>
-                )}
-            </div>
-            <div className="flex gap-3 overflow-x-auto pb-1">
-                {offers.map(offer => (
-                    <div key={offer.code || offer.productCode} className={`shrink-0 border rounded-xl p-3 space-y-2 ${compact ? 'w-40' : 'w-44'}`}>
-                        <div className="aspect-square rounded-lg bg-muted overflow-hidden">
-                            {offer.imageUrl ? <img src={offer.imageUrl} alt="" className="w-full h-full object-contain p-2" /> : null}
+            <button
+                type="button"
+                onClick={() => setExpanded(current => !current)}
+                aria-expanded={expanded}
+                aria-label={expanded ? `Collapse ${title}` : `Expand ${title}`}
+                className="w-full flex items-start justify-between gap-3 text-left"
+            >
+                <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-fuchsia-700">Purchase with purchase</p>
+                    <h3 className="text-sm font-bold">{title}</h3>
+                    {campaign.description && <p className="text-[11px] text-muted-foreground">{campaign.description}</p>}
+                    {campaign.minimumSpend && (
+                        <p className="text-[11px] text-muted-foreground">
+                            Min spend {money(campaign.minimumSpend)} {campaign.minimumSpendMet ? '· eligible' : '· not met'}
+                        </p>
+                    )}
+                </div>
+                <span className="mt-1 shrink-0 text-muted-foreground">
+                    {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
+            </button>
+            {expanded && (
+                <div className="flex gap-3 overflow-x-auto pb-1">
+                    {offers.map(offer => (
+                        <div key={offer.code || offer.productCode} className={`shrink-0 border rounded-xl p-3 space-y-2 ${compact ? 'w-40' : 'w-44'}`}>
+                            <div className="aspect-square rounded-lg bg-muted overflow-hidden">
+                                {offer.imageUrl ? <img src={offer.imageUrl} alt="" className="w-full h-full object-contain p-2" /> : null}
+                            </div>
+                            <p className="text-[10px] font-bold uppercase text-rose-700 truncate">{offer.brandName}</p>
+                            <p className="text-[11px] font-medium leading-snug line-clamp-2 min-h-[2rem]">{offer.productName}</p>
+                            <p className="text-xs font-bold">{money(offer.price)}</p>
+                            <button
+                                type="button"
+                                disabled={busy || offer.inStock === false || !offer.code}
+                                onClick={() => onAdd(offer)}
+                                className="w-full px-2 py-1.5 text-[10px] font-bold rounded-lg bg-primary text-primary-foreground disabled:opacity-40"
+                            >
+                                {offer.inStock === false ? 'Out of stock' : 'Add to bag'}
+                            </button>
                         </div>
-                        <p className="text-[10px] font-bold uppercase text-rose-700 truncate">{offer.brandName}</p>
-                        <p className="text-[11px] font-medium leading-snug line-clamp-2 min-h-[2rem]">{offer.productName}</p>
-                        <p className="text-xs font-bold">{money(offer.price)}</p>
-                        <button
-                            type="button"
-                            disabled={busy || offer.inStock === false || !offer.code}
-                            onClick={() => onAdd(offer)}
-                            className="w-full px-2 py-1.5 text-[10px] font-bold rounded-lg bg-primary text-primary-foreground disabled:opacity-40"
-                        >
-                            {offer.inStock === false ? 'Out of stock' : 'Add to bag'}
-                        </button>
-                    </div>
-                ))}
-            </div>
+                    ))}
+                </div>
+            )}
         </section>
     );
 }

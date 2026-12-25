@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Play, CheckCircle2, Clock, AlertCircle, RefreshCw, Plus, X
@@ -10,7 +11,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
 } from 'recharts';
 import { getRuns, removeLiveRun } from '../features/automation/runs/runApi';
-import { getSuites, HubSuite, runSuite } from '../features/automation/suites/suiteApi';
+import { getSuites, HubSuite } from '../features/automation/suites/suiteApi';
 import { getEnvironments } from '../api/systemApi';
 
 function suiteLabel(run: TestRun, suites: HubSuite[]): string {
@@ -88,20 +89,6 @@ export const Dashboard: React.FC = () => {
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-500/10 text-slate-500 border border-slate-500/25 uppercase">{status}</span>;
     }
   };
-
-  const runSuiteMutation = useMutation({
-    mutationFn: async (suite: HubSuite) => {
-      await runSuite(suite.suiteCode || suite.suiteId);
-      return suite;
-    },
-    onSuccess: (suite) => {
-      toast.success(`Queued ${suite.suiteName}`, 'Run added on UAT2');
-      queryClient.invalidateQueries({ queryKey: ['runs'] });
-    },
-    onError: (error) => {
-      toast.error('Failed to trigger suite', error instanceof Error ? error.message : 'automation-be is not reachable');
-    }
-  });
 
   const removeRunMutation = useMutation({
     mutationFn: (runId: string) => removeLiveRun(runId),
@@ -287,14 +274,11 @@ export const Dashboard: React.FC = () => {
                     <span className="text-xs font-semibold text-foreground truncate block">{suite.suiteName}</span>
                     <span className="text-[9px] text-muted-foreground">{suite.suiteCode}</span>
                   </div>
-                  <button
-                    disabled={runSuiteMutation.isPending}
-                    onClick={() => runSuiteMutation.mutate(suite)}
-                    className="p-1.5 rounded-lg bg-primary text-primary-foreground disabled:opacity-50"
-                    title="Launch suite"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+                  <Link to={`/automation/suites?suite=${encodeURIComponent(suite.suiteCode)}`}
+                    className="p-1.5 rounded-lg bg-primary text-primary-foreground" title="Configure suite run"
+                    aria-label={`Configure ${suite.suiteName}`}>
+                    <Play className="w-3.5 h-3.5" />
+                  </Link>
                 </div>
               ))}
             </div>

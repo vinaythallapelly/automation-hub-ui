@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { toast } from '../../components/ui/Toast';
 import { useCommerceSession } from './CommerceSessionBar';
@@ -10,6 +11,7 @@ import {
     checkoutBlockedMessage,
     checkoutCollectionGaps,
     commerceGetCart,
+    commerceCartPaymentMethods,
     commercePlaceOrder,
     commercePreparePayment,
     commerceRemoveSavedCard,
@@ -216,6 +218,22 @@ export const CommerceCheckout3: React.FC = () => {
     }, [session?.token, session?.userId, langTick]);
 
     const zeroPayable = isZeroPayable(cart);
+    const paymentEligibility = useQuery({
+        queryKey: ['cart-payment-methods', session?.env, session?.channel, session?.userId, session?.cartId, langTick],
+        queryFn: () => commerceCartPaymentMethods(session!),
+        enabled: Boolean(session?.cartId && cart && !zeroPayable),
+        retry: false
+    });
+    const availableMethods = PAYMENT_METHODS.filter(method =>
+        paymentEligibility.data?.some(item => item.code.toUpperCase() === method.id.toUpperCase()));
+    const paymentAllowed = !paymentEligibility.isFetching && !paymentEligibility.isError
+        && availableMethods.some(method => method.id === paymentType);
+
+    useEffect(() => {
+        if (availableMethods.length && !availableMethods.some(method => method.id === paymentType)) {
+            setPaymentType(availableMethods[0].id);
+        }
+    }, [paymentEligibility.data, paymentType]);
 
     useEffect(() => {
         if (zeroPayable) {
@@ -249,7 +267,7 @@ export const CommerceCheckout3: React.FC = () => {
             step = 'pay';
             setPayPhase('preparing');
             if (validateFirst) {
-                const validated = await commerceValidateCart(session);
+                const validated = await commerceValidateCart(session, false);
                 const status = String(validated.status || '').trim();
                 setLog(prev => `${prev}\nvalidateCart status=${status || JSON.stringify(validated)}`);
                 if (!isValidateCartSuccess(status)) {
@@ -370,8 +388,7 @@ export const CommerceCheckout3: React.FC = () => {
                         storeCard: payingSaved ? 'N' : (saveCard && loggedIn ? 'Y' : 'N'),
                         ...(payingSaved ? { storeCardUniqueID: selectedSavedCard?.storeCardUniqueID } : {}),
                         isIPP: 'N',
-                        cardHolderName: holder.toLowerCase().includes('devfs') ? holder : `${holder} Devfs`,
-                        lang: 'en'
+                        cardHolderName: holder.toLowerCase().includes('devfs') ? holder : `${holder} Devfs`
                     });
                 });
             })
@@ -406,6 +423,9 @@ export const CommerceCheckout3: React.FC = () => {
             void submitZeroOrder();
             return;
         }
+        if (!paymentAllowed) {
+            return;
+        }
         if (paymentType === 'creditcard') {
             payCard();
             return;
@@ -414,8 +434,7 @@ export const CommerceCheckout3: React.FC = () => {
             paymentType,
             storeCard: 'N',
             isIPP: 'N',
-            v3n6h1l5: 'false',
-            lang: 'en'
+            v3n6h1l5: 'false'
         });
     };
 
@@ -438,7 +457,7 @@ export const CommerceCheckout3: React.FC = () => {
             step = 'place';
             setPayPhase('placing');
             if (validateFirst) {
-                const validated = await commerceValidateCart(session);
+                const validated = await commerceValidateCart(session, false);
                 const status = String(validated.status || '').trim();
                 setLog(prev => `${prev}\nvalidateCart status=${status || JSON.stringify(validated)}`);
                 if (!isValidateCartSuccess(status)) {
@@ -522,14 +541,23 @@ export const CommerceCheckout3: React.FC = () => {
                         <p className="text-[11px] text-muted-foreground mt-1">
                             {zeroPayable
                                 ? 'CR / Skytrax covers this cart. 2C2P is skipped. Place order calls OCC OrdersController.placeOrder.'
-                                : 'Same methods as UAT. Credit card encrypts with My2c2p using cagdevsf test cards only.'}
+                                : 'Payment methods are loaded for this cart. Use sandbox payment details for test orders.'}
                         </p>
                     </div>
                     {!cart ? (
                         <p className="text-xs text-muted-foreground">Loading cart…</p>
                     ) : zeroPayable ? null : (
                     <div className="space-y-2">
-                        {PAYMENT_METHODS.map(method => (
+                        {paymentEligibility.isFetching && <p className="text-xs text-muted-foreground">Checking payment methods…</p>}
+                        {paymentEligibility.isError && (
+                            <button type="button" className="text-xs underline" onClick={() => void paymentEligibility.refetch()}>
+                                Could not load payment methods. Retry
+                            </button>
+                        )}
+                        {paymentEligibility.isSuccess && !availableMethods.length && (
+                            <p className="text-xs text-muted-foreground">This cart has no payment methods supported by the Hub.</p>
+                        )}
+                        {availableMethods.map(method => (
                             <label key={method.id} className="flex items-center gap-2 text-xs">
                                 <input
                                     type="radio"
@@ -543,7 +571,7 @@ export const CommerceCheckout3: React.FC = () => {
                         ))}
                     </div>
                     )}
-                    <div className={`space-y-3 border rounded-lg p-3 ${!zeroPayable && paymentType === 'creditcard' ? '' : 'hidden'}`}>
+                    <div className={`space-y-3 border rounded-lg p-3 ${!zeroPayable && paymentAllowed && paymentType === 'creditcard' ? '' : 'hidden'}`}>
                         {loggedIn ? (
                             <div className="space-y-2">
                                 <p className="text-[10px] font-bold uppercase text-muted-foreground">Saved cards</p>
@@ -689,7 +717,7 @@ export const CommerceCheckout3: React.FC = () => {
                     </label>
                     <button
                         type="button"
-                        disabled={busy || !cart}
+                        disabled={busy || !cart || (!zeroPayable && !paymentAllowed)}
                         onClick={() => pay()}
                         className="px-3 py-2 bg-primary text-primary-foreground text-xs font-semibold rounded-lg disabled:opacity-50"
                     >

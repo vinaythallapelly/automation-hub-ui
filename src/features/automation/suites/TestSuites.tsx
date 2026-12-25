@@ -1,617 +1,356 @@
-import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import {
-  Play,
-  Plus,
-  Trash2,
-  Tag,
-  Layers,
-  Layers2
-} from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Play, Plus } from 'lucide-react';
+import { SuiteBuilder } from './SuiteBuilder';
+import { VoucherScenarios, voucherSuite, type VoucherOptions } from './VoucherScenarios';
+import { SuitePicker } from './SuitePicker';
+import { defaultRunSettings, effectiveSettings, getRunTargets, getSuites, getSuiteSteps, runSuite, runSuites, saveSuiteRunSettings, type RunSettings, type SuiteRunOptions } from './suiteApi';
 
-import { useNavigate } from 'react-router-dom';
-import { CardSkeleton } from '../../../components/ui/Skeleton';
-import { toast } from '../../../components/ui/Toast';
-import { getSuites, runSuite } from './suiteApi';
+const field = 'mt-1 block w-full rounded-lg border bg-background p-2.5 text-sm';
+const targetName = (key: string) => key === 'configured' ? 'Configured default' : key.toUpperCase();
+const defaultCart = { add: true, increase: true, decrease: true, remove: false, collection: 'home', addQty: 1, increaseQty: 3, decreaseQty: 1, placeOrder: false };
+const changingActions = /PLACE_ORDER|CANCEL_ORDER|CREATE_RETURN|PUBLISH|APPROVAL|SET_ENABLE|IMPORT_IMPEX|ADD_TO_CART/;
 
-export const TestSuites: React.FC = () => {
-  const navigate = useNavigate();
-  const [selectedModule, setSelectedModule] = useState<string>('all');
-  const [createOpen, setCreateOpen] = useState(false);
-  const [selectedSuite, setSelectedSuite] = useState<any>(null);
-  const [runModalOpen, setRunModalOpen] = useState(false);
-  const [formData, setFormData] = useState<any>({});
-  const [running, setRunning] = useState(false);
+export function TestSuites() {
+    const navigate = useNavigate();
+    const [params] = useSearchParams();
+    const [preselect, setPreselect] = useState(params.get('suite'));
+    const queryClient = useQueryClient();
+    const [createOpen, setCreateOpen] = useState(false);
+    const [editCode, setEditCode] = useState<string | null>(null);
+    const [suite, setSuite] = useState('');
+    const [selected, setSelected] = useState<string[]>([]);
+    const [voucher, setVoucher] = useState<VoucherOptions>({ voucherCodes: {}, provisionVouchers: false });
+    const hasWallet = selected.includes(voucherSuite);
+    const walletOnly = hasWallet && selected.length === 1;
+    const [settings, setSettings] = useState<Required<RunSettings>>({ ...defaultRunSettings });
+    const [locale, setLocale] = useState('en');
+    const [mpCodes, setMpCodes] = useState('');
+    const [productCode, setProductCode] = useState('');
+    const [productCount, setProductCount] = useState(1);
+    const [confirmed, setConfirmed] = useState(false);
+    const [cart, setCart] = useState(defaultCart);
+    const suites = useQuery({ queryKey: ['suites'], queryFn: getSuites });
+    const targets = useQuery({ queryKey: ['run-targets'], queryFn: getRunTargets });
+    const restrictions = (suites.data ?? []).filter(item => item.active !== false && item.suiteName.startsWith('Cart restriction · '));
+    const restrictionCodes = restrictions.map(item => item.suiteCode);
+    const restrictionSelection = selected.length === 1 && restrictionCodes.includes(selected[0]) ? selected[0]
+        : selected.length === restrictions.length && restrictionCodes.every(code => selected.includes(code)) ? 'all' : '';
+    const previewCodes = suite && !selected.includes(suite) ? [...selected, suite] : selected;
+    const previews = useQueries({
+        queries: previewCodes.map(code => ({ queryKey: ['suite-steps', code], queryFn: () => getSuiteSteps(code) })),
+    });
+    const selectedSteps = previews.slice(0, selected.length);
+    const editSuite = suites.data?.find(item => item.suiteCode === editCode);
+    const editSteps = editCode ? previews[previewCodes.indexOf(editCode)]?.data : undefined;
+    const runOptions: SuiteRunOptions = {
+        ...(hasWallet ? voucher : {}), ...settings, locale, productCode: productCode.trim(), bcrsMpNumbers: mpCodes, bcrsProductCount: productCount,
+        cartOperations: (['add', 'increase', 'decrease', 'remove'] as const).filter(key => cart[key]).join(','),
+        cartCollection: cart.collection, cartAddQty: cart.addQty, cartIncreaseQty: cart.increaseQty,
+        cartDecreaseQty: cart.decreaseQty, cartPlaceOrder: cart.placeOrder,
+    };
+    const saveDefaults = useMutation({
+        mutationFn: () => saveSuiteRunSettings(suite, { ...runOptions, cartPlaceOrder: false }),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['suites'] }),
+    });
+    const run = useMutation({
+        mutationFn: async () => selected.length === 1
+            ? [await runSuite(selected[0], runOptions)]
+            : runSuites(selected, runOptions),
+        onSuccess: runs => {
+            const query = new URLSearchParams();
+            if (runs.length === 1) query.set('run', runs[0].runId);
+            else runs.forEach(({ runId }) => query.append('batchRun', runId));
+            navigate(`/automation/runs?${query}`);
+        },
+    });
 
-  // Form State
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [module, setModule] = useState<'automation' | 'commerce' | 'sap' | 'api'>('automation');
-  const [testCount, setTestCount] = useState(10);
-  const [tagsInput, setTagsInput] = useState('');
-
-  const canRun = Boolean(selectedSuite?.id || selectedSuite?.suiteCode) && !running;
-
-  const handleRunSuite = async () => {
-      if (!selectedSuite) {
-          return;
-      }
-      setRunning(true);
-      try {
-          const suiteId = selectedSuite.suiteCode || selectedSuite.suiteId || selectedSuite.id;
-          const cartOps = [
-              formData.cartAdd !== false ? 'add' : '',
-              formData.cartIncrease !== false ? 'increase' : '',
-              formData.cartDecrease !== false ? 'decrease' : '',
-              formData.cartRemove ? 'remove' : ''
-          ].filter(Boolean).join(',');
-          const result: any = await runSuite(suiteId, {
-              bcrsProductCount: Number(formData.bcrsProductCount) || 1,
-              bcrsMpNumbers: formData.bcrsMpNumbers,
-              locale: formData.locale === 'zh' ? 'zh' : 'en',
-              cartOperations: cartOps,
-              cartAddQty: Number(formData.cartAddQty) || 1,
-              cartIncreaseQty: Number(formData.cartIncreaseQty) || 3,
-              cartDecreaseQty: Number(formData.cartDecreaseQty) || 1,
-              cartCollection: formData.cartCollection || 'home',
-              cartPlaceOrder: formData.cartPlaceOrder !== false
-          });
-          toast.success(`Started ${result.runId || suiteId}`, 'Chromium will open. Watch Runs History.');
-          setRunModalOpen(false);
-          navigate('/automation/runs');
-      } catch (error) {
-          toast.error('Failed to run suite', error instanceof Error ? error.message : String(error));
-      } finally {
-          setRunning(false);
-      }
-  };
-
-  // Queries
-  const {
-      data: suites = [],
-      isLoading
-  } = useQuery({
-      queryKey: ['suites'],
-      queryFn: getSuites
-  });
-
-  // Filtered suites
-  const filteredSuites =
-      selectedModule === 'all'
-          ? suites
-          : suites.filter((suite: any) =>
-                suite.category
-                    ?.toLowerCase()
-                    .includes(selectedModule.toLowerCase())
-            );
-
-  const handleCreateSuite = (e: React.FormEvent) => {
-      e.preventDefault();
-  };
-
-  const getModuleBadgeColor = (moduleName: string) => {
-    switch (moduleName) {
-      case 'automation': return 'bg-blue-500/10 text-blue-500 dark:text-blue-400 border-blue-500/25';
-      case 'commerce': return 'bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 border-emerald-500/25';
-      case 'sap': return 'bg-purple-500/10 text-purple-500 dark:text-purple-400 border-purple-500/25';
-      case 'api': return 'bg-orange-500/10 text-orange-500 dark:text-orange-400 border-orange-500/25';
-      default: return 'bg-slate-500/10 text-slate-500 border-slate-500/25';
+    function reviewSuite(code: string) {
+        setSuite(code);
     }
-  };
 
-  return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-foreground">QA Test Suites</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage, configure, and launch automated QA test cases mapped across system domains.
-          </p>
-        </div>
-        <button
-          onClick={() => setCreateOpen(true)}
-          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/95 transition-all shadow-md shadow-primary/20"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Create New Suite</span>
-        </button>
-      </div>
+    function changeSelection(codes: string[]) {
+        setSelected(codes);
+        setConfirmed(false);
+        if (!selected.length || !codes.length) selectSuite(codes[0] ?? '');
+        else if (!codes.includes(suite)) reviewSuite(codes[0]);
+    }
 
-      {/* Segment Selector Tabs */}
-      <div className="flex border-b border-border/60 pb-px gap-1 overflow-x-auto select-none">
-        {['all', 'automation', 'commerce', 'sap', 'api'].map(tab => (
-          <button
-            key={tab}
-            onClick={() => setSelectedModule(tab)}
-            className={`px-4 py-2 text-xs font-semibold capitalize border-b-2 -mb-px transition-all whitespace-nowrap ${
-              selectedModule === tab
-                ? 'border-primary text-primary font-bold'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {tab === 'all' ? 'All Domains' : tab}
-          </button>
-        ))}
-      </div>
+    function selectSuite(code: string) {
+        const selected = suites.data?.find(item => item.suiteCode === code);
+        setSuite(code);
+        const saved = selected?.runSettings;
+        setSettings(code === voucherSuite ? { ...effectiveSettings(saved), headless: false, captureVideo: false } : effectiveSettings(saved));
+        setLocale(saved?.locale ?? 'en');
+        setMpCodes(saved?.bcrsMpNumbers ?? '');
+        setProductCode(saved?.productCode ?? '');
+        setProductCount(saved?.bcrsProductCount ?? 1);
+        const operations = saved?.cartOperations?.split(',');
+        setCart({
+            ...defaultCart,
+            add: operations?.includes('add') ?? defaultCart.add,
+            increase: operations?.includes('increase') ?? defaultCart.increase,
+            decrease: operations?.includes('decrease') ?? defaultCart.decrease,
+            remove: operations?.includes('remove') ?? defaultCart.remove,
+            collection: saved?.cartCollection ?? defaultCart.collection,
+            addQty: saved?.cartAddQty ?? defaultCart.addQty,
+            increaseQty: saved?.cartIncreaseQty ?? defaultCart.increaseQty,
+            decreaseQty: saved?.cartDecreaseQty ?? defaultCart.decreaseQty,
+        });
+        saveDefaults.reset();
+        setConfirmed(false);
+        run.reset();
+    }
 
-      {/* Grid of suite cards */}
-      {isLoading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              <CardSkeleton />
-              <CardSkeleton />
-              <CardSkeleton />
-          </div>
-      ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    useEffect(() => {
+        if (preselect && suites.isSuccess) {
+            const entry = suites.data?.find(item => item.suiteCode === preselect && item.active !== false && item.stepCount !== 0);
+            if (entry) {
+                setSelected([entry.suiteCode]);
+                selectSuite(entry.suiteCode);
+            }
+            setPreselect(null);
+        }
+    }, [preselect, suites.isSuccess]);
 
-              {(selectedModule === 'all' || selectedModule === 'commerce' || selectedModule === 'sap') && (
-                  <div className="rounded-xl border-2 border-primary/40 bg-card p-6 space-y-4">
-                      <div className="flex items-center justify-between">
-                          <span className="text-xs px-2 py-1 rounded border bg-emerald-500/10 text-emerald-600 border-emerald-500/25">
-                              commerce · group-a
-                          </span>
-                          <span className="text-xs text-muted-foreground">6 Steps</span>
-                      </div>
-                      <div>
-                          <h3 className="font-bold text-lg">Group A Promo Label Tester</h3>
-                          <p className="text-sm text-muted-foreground mt-2">
-                              Multi-select Group A labels → create/index → OCC PLP/PDP/cart asserts.
-                              Env HAC/OCC/backoffice/storefront URLs with Hub UI fallback.
-                          </p>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                          {['labels', 'solr-index', 'plp', 'pdp', 'cart'].map(tag => (
-                              <span key={tag} className="text-[10px] px-2 py-1 rounded border">{tag}</span>
-                          ))}
-                      </div>
-                      <div className="border-t pt-4 flex justify-end">
-                          <button
-                              type="button"
-                              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground"
-                              onClick={() => navigate('/automation/promo-label-tester')}
-                          >
-                              <Play className="w-4 h-4" />
-                              Open suite
-                          </button>
-                      </div>
-                  </div>
-              )}
+    const batchSteps = selectedSteps.flatMap(result => result.data ?? []);
+    const needsProduct = hasWallet || batchSteps.some(step => step.actionCode === 'FIND_STOREFRONT_PRODUCT' && !step.parameters?.sku && !step.parameters?.skuKey);
+    const productReady = !needsProduct || /^[A-Za-z0-9_-]+$/.test(productCode.trim());
+    const hasCartOptions = batchSteps.some(step => step.actionCode === 'VERIFY_BCRS_CART');
+    const requiresConfirmation = hasWallet || (hasCartOptions && cart.placeOrder) || batchSteps.some(step => changingActions.test(step.actionCode));
+    const canRun = !!targets.data && selected.length > 0 && productReady && selectedSteps.every(result => !!result.data?.length)
+        && (!hasCartOptions || !!runOptions.cartOperations || cart.placeOrder)
+        && (!hasWallet || voucher.scenarioIds?.length !== 0) && (!requiresConfirmation || confirmed);
+    const targetSelect = (label: string, key: 'storefrontTarget' | 'hacTarget' | 'backofficeTarget', choices?: Record<string, string>) => (
+        <label className="block text-sm font-medium">
+            {label}
+            <select className={field} value={settings[key]} onChange={event => {
+                const selected = event.target.value;
+                setConfirmed(false);
+                setSettings(current => key === 'storefrontTarget' ? {
+                    ...current,
+                    storefrontTarget: selected,
+                    hacTarget: targets.data?.hac[selected] ? selected : 'configured',
+                    backofficeTarget: targets.data?.backoffice[selected] ? selected : 'configured',
+                } : { ...current, [key]: selected });
+            }}>
+                {Object.keys(choices ?? { configured: '' }).map(value => <option key={value} value={value}>{targetName(value)}</option>)}
+                {key === 'storefrontTarget' && <option value="hub" disabled>Automation Hub · action support pending</option>}
+            </select>
+            <span className="mt-1 block break-all text-xs text-muted-foreground">{choices?.[settings[key]]}</span>
+        </label>
+    );
 
-              {filteredSuites.map((suite: any) => (
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+        if (canRun && !run.isPending) run.mutate();
+    };
 
-                  <div
-                      key={suite.id}
-                      className="rounded-xl border bg-card p-6 space-y-4"
-                  >
-
-                      <div className="flex items-center justify-between">
-
-                          <span className="text-xs px-2 py-1 rounded border">
-                              {suite.category}
-                          </span>
-
-                          <span className="text-xs text-muted-foreground">
-                              {suite.steps?.length || 0} Steps
-                          </span>
-
-                      </div>
-
-                      <div>
-                          <h3 className="font-bold text-lg">
-                              {suite.name}
-                          </h3>
-
-                          <p className="text-sm text-muted-foreground mt-2">
-                              {suite.description}
-                          </p>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1">
-
-                          {suite.parameters?.map((parameter: any) => (
-                              <span
-                                  key={parameter.name}
-                                  className="text-[10px] px-2 py-1 rounded border"
-                              >
-                                  {parameter.name}
-                              </span>
-                          ))}
-
-                      </div>
-
-                      <div className="border-t pt-4 flex justify-between items-center">
-
-                          <div>
-
-                              <div className="text-[10px] uppercase text-muted-foreground">
-                                  Version
-                              </div>
-
-                              <div className="text-sm">
-                                  {suite.version}
-                              </div>
-
-                          </div>
-
-                          <button
-                              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground"
-                              onClick={() => {
-                                  setSelectedSuite(suite);
-
-                                  const initialData: any = {};
-
-                                  suite.parameters?.forEach((param: any) => {
-                                      initialData[param.name] = param.multiple ? [] : '';
-                                  });
-
-                                  initialData.environment = 'UAT';
-                                  initialData.headless = false;
-                                  initialData.bcrsProductCount = 1;
-                                  initialData.bcrsMpNumbers = '';
-                                  initialData.locale = 'en';
-                                  initialData.cartAdd = true;
-                                  initialData.cartIncrease = true;
-                                  initialData.cartDecrease = true;
-                                  initialData.cartRemove = false;
-                                  initialData.cartPlaceOrder = true;
-                                  initialData.cartCollection = 'home';
-                                  initialData.cartAddQty = 1;
-                                  initialData.cartIncreaseQty = 3;
-                                  initialData.cartDecreaseQty = 1;
-
-                                  setFormData(initialData);
-                                  setRunModalOpen(true);
-                              }}
-                          >
-                              <Play className="w-4 h-4" />
-                              Trigger
-                          </button>
-
-                      </div>
-
-                  </div>
-
-              ))}
-          {runModalOpen && selectedSuite && (
-
-              <div
-                  className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
-                  onClick={() => setRunModalOpen(false)}
-              >
-
-                  <div
-                      className="bg-card border rounded-xl p-6 w-[700px] max-h-[90vh] overflow-y-auto"
-                      onClick={(e) => e.stopPropagation()}
-                  >
-
-                      <h2 className="text-xl font-bold">
-                          Run Suite
-                      </h2>
-
-                      <p className="text-muted-foreground mt-2">
-                          {selectedSuite.name}
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-3">
-                          Starts Playwright against UAT2. For PLP/PDP/cart: leave MP empty to let HAC pick products, or paste an MP. Cart suite: choose add / qty / remove, then home delivery or flight, and place order.
-                      </p>
-
-                      <div className="mt-4">
-
-                          <label className="block text-sm font-medium mb-1">
-                              Environment
-                          </label>
-
-                          <select
-                              className="w-full border rounded-lg px-3 py-2 bg-background"
-                              value={formData.environment}
-                              onChange={(e) =>
-                                  setFormData({
-                                      ...formData,
-                                      environment: e.target.value
-                                  })
-                              }
-                          >
-                              <option value="UAT">UAT</option>
-                              <option value="DEV">DEV</option>
-                          </select>
-
-                      </div>
-
-                      <div className="mt-4">
-                          <label className="block text-sm font-medium mb-1">
-                              Storefront language
-                          </label>
-                          <select
-                              className="w-full border rounded-lg px-3 py-2 bg-background"
-                              value={formData.locale === 'zh' ? 'zh' : 'en'}
-                              onChange={(e) =>
-                                  setFormData({
-                                      ...formData,
-                                      locale: e.target.value
-                                  })
-                              }
-                          >
-                              <option value="en">en — English</option>
-                              <option value="zh">zh — 中文</option>
-                          </select>
-                      </div>
-
-                      <div className="mt-4">
-                          <label className="block text-sm font-medium mb-1">
-                              MP number (optional)
-                          </label>
-                          <input
-                              type="text"
-                              placeholder="mp01761661 or paste product URL"
-                              className="w-full border rounded-lg px-3 py-2 bg-background"
-                              value={formData.bcrsMpNumbers ?? ''}
-                              onChange={(e) =>
-                                  setFormData({
-                                      ...formData,
-                                      bcrsMpNumbers: e.target.value
-                                  })
-                              }
-                          />
-                          <p className="text-[11px] text-muted-foreground mt-1">
-                              If set, HAC still looks up SAP BCRS for this MP. Comma-separate multiple MPs.
-                          </p>
-                      </div>
-
-                      <div className="mt-4">
-                          <label className="block text-sm font-medium mb-1">
-                              BCRS products to verify
-                          </label>
-                          <input
-                              type="number"
-                              min={1}
-                              max={25}
-                              className="w-full border rounded-lg px-3 py-2 bg-background"
-                              value={formData.bcrsProductCount ?? 1}
-                              onChange={(e) =>
-                                  setFormData({
-                                      ...formData,
-                                      bcrsProductCount: e.target.value
-                                  })
-                              }
-                          />
-                          <p className="text-[11px] text-muted-foreground mt-1">
-                              Used when MP is empty (HAC groovy). Default 1, max 25.
-                          </p>
-                      </div>
-
-                      {/C1|CART/i.test(selectedSuite.suiteCode || selectedSuite.id || '') && (
-                      <div className="mt-4 rounded-lg border border-border/60 p-3 space-y-3">
-                          <div className="text-sm font-medium">Cart and checkout</div>
-                          <div className="grid grid-cols-2 gap-2 text-sm">
-                              {[
-                                  ['cartAdd', 'Add to bag'],
-                                  ['cartIncrease', 'Increase qty'],
-                                  ['cartDecrease', 'Decrease qty'],
-                                  ['cartRemove', 'Remove item']
-                              ].map(([key, label]) => (
-                                  <label key={key} className="flex items-center gap-2">
-                                      <input
-                                          type="checkbox"
-                                          checked={Boolean(formData[key])}
-                                          onChange={(e) =>
-                                              setFormData({
-                                                  ...formData,
-                                                  [key]: e.target.checked
-                                              })
-                                          }
-                                      />
-                                      {label}
-                                  </label>
-                              ))}
-                          </div>
-                          <div className="grid grid-cols-3 gap-2">
-                              <label className="text-xs">
-                                  Add qty
-                                  <input
-                                      type="number"
-                                      min={1}
-                                      max={25}
-                                      className="mt-1 w-full border rounded-lg px-2 py-1 bg-background"
-                                      value={formData.cartAddQty ?? 1}
-                                      onChange={(e) =>
-                                          setFormData({ ...formData, cartAddQty: e.target.value })
-                                      }
-                                  />
-                              </label>
-                              <label className="text-xs">
-                                  Increase to
-                                  <input
-                                      type="number"
-                                      min={1}
-                                      max={25}
-                                      className="mt-1 w-full border rounded-lg px-2 py-1 bg-background"
-                                      value={formData.cartIncreaseQty ?? 3}
-                                      onChange={(e) =>
-                                          setFormData({ ...formData, cartIncreaseQty: e.target.value })
-                                      }
-                                  />
-                              </label>
-                              <label className="text-xs">
-                                  Decrease to
-                                  <input
-                                      type="number"
-                                      min={1}
-                                      max={25}
-                                      className="mt-1 w-full border rounded-lg px-2 py-1 bg-background"
-                                      value={formData.cartDecreaseQty ?? 1}
-                                      onChange={(e) =>
-                                          setFormData({ ...formData, cartDecreaseQty: e.target.value })
-                                      }
-                                  />
-                              </label>
-                          </div>
-                          <label className="block text-sm font-medium">
-                              Collection / checkout
-                              <select
-                                  className="mt-1 w-full border rounded-lg px-3 py-2 bg-background"
-                                  value={formData.cartCollection || 'home'}
-                                  onChange={(e) =>
-                                      setFormData({ ...formData, cartCollection: e.target.value })
-                                  }
-                              >
-                                  <option value="home">Home delivery (traveller) — flight + address</option>
-                                  <option value="arrival">Arrival — flight</option>
-                                  <option value="departure">Departure — flight</option>
-                              </select>
-                          </label>
-                          <label className="flex items-center gap-2 text-sm">
-                              <input
-                                  type="checkbox"
-                                  checked={formData.cartPlaceOrder !== false}
-                                  onChange={(e) =>
-                                      setFormData({
-                                          ...formData,
-                                          cartPlaceOrder: e.target.checked,
-                                          cartRemove: e.target.checked ? false : formData.cartRemove
-                                      })
-                                  }
-                              />
-                              Place order (login, payment, OTP)
-                          </label>
-                      </div>
-                      )}
-
-                      <div className="flex items-center gap-2 mt-4">
-
-                          <input
-                              type="checkbox"
-                              checked={formData.headless}
-                              onChange={(e) =>
-                                  setFormData({
-                                      ...formData,
-                                      headless: e.target.checked
-                                  })
-                              }
-                          />
-
-                          <label>Headless Browser</label>
-
-                      </div>
-
-                      <div className="flex justify-end gap-2 mt-6">
-
-                          <button
-                              onClick={() => setRunModalOpen(false)}
-                              className="px-4 py-2 border rounded-lg"
-                          >
-                              Cancel
-                          </button>
-
-                          <button
-                              disabled={!canRun}
-                              onClick={handleRunSuite}
-                              className={`px-4 py-2 rounded-lg ${
-                                  canRun
-                                      ? "bg-primary text-primary-foreground"
-                                      : "bg-muted text-muted-foreground cursor-not-allowed"
-                              }`}
-                          >
-                              {running ? 'Starting…' : 'Run Suite'}
-                          </button>
-
-                      </div>
-
-                  </div>
-
-              </div>
-
-          )}
-
-          </div>
-      )}
-
-      {/* Create Suite Dialog Modal */}
-      {createOpen && (
-        <div 
-          className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in"
-          onClick={() => setCreateOpen(false)}
-        >
-          <div 
-            className="w-full max-w-md rounded-xl border bg-card shadow-2xl overflow-hidden p-6 space-y-4 animate-in zoom-in-95"
-            onClick={e => e.stopPropagation()}
-          >
-            <div>
-              <h3 className="text-base font-bold text-foreground">Create QA Test Suite</h3>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Define metadata and configure tests under a domain module.</p>
-            </div>
-
-            <form onSubmit={handleCreateSuite} className="space-y-3.5">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Suite Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. User Profile Smoke Verification"
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  className="w-full p-2 text-xs border rounded-lg bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Description</label>
-                <textarea
-                  placeholder="Summarize the core testing checklist or coverage objectives..."
-                  value={description}
-                  onChange={e => setDescription(e.target.value)}
-                  rows={3}
-                  className="w-full p-2 text-xs border rounded-lg bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary resize-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3.5">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Module Domain</label>
-                  <select
-                    value={module}
-                    onChange={e => setModule(e.target.value as any)}
-                    className="w-full p-2 text-xs border rounded-lg bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary"
-                  >
-                    <option value="automation">Automation</option>
-                    <option value="commerce">Commerce</option>
-                    <option value="sap">SAP Utilities</option>
-                    <option value="api">API Testing</option>
-                  </select>
+    function renderSteps(code: string) {
+        const preview = previews[previewCodes.indexOf(code)];
+        if (code === voucherSuite && preview.data && hasWallet) {
+            return <VoucherScenarios steps={preview.data} value={voucher} onChange={value => {
+                setVoucher(value);
+                setConfirmed(false);
+            }} />;
+        }
+        const title = suites.data?.find(item => item.suiteCode === code)?.suiteName ?? code;
+        return (
+            <section className="mt-2 border-t pt-2" aria-label={`Steps for ${title}`}>
+                <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold">
+                        {selected.includes(code) ? 'Steps' : `Steps for ${title}`}
+                        {preview.data ? ` (${preview.data.length})` : ''}
+                    </h3>
+                    {preview.data && code !== voucherSuite && <button type="button" className="rounded border px-2 py-1 text-sm text-primary"
+                        aria-label={`Edit steps for ${title}`} onClick={() => setEditCode(code)}>Edit steps</button>}
                 </div>
+                {preview.isPending && <p role="status" className="mt-2 text-sm">Loading steps…</p>}
+                {preview.isError && <button type="button" className="mt-2 text-sm underline" onClick={() => void preview.refetch()}>
+                    Retry loading steps for {title}
+                </button>}
+                {preview.data && (preview.data.length > 0 ? (
+                    <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm">
+                        {preview.data.map((step, position) => <li key={position}>
+                            {step.actionName}{step.domain && <span className="text-muted-foreground"> · {step.domain}</span>}
+                        </li>)}
+                    </ol>
+                ) : <p className="mt-2 text-sm">No steps saved.</p>)}
+            </section>
+        );
+    }
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Test Count</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={testCount}
-                    onChange={e => setTestCount(Number(e.target.value))}
-                    className="w-full p-2 text-xs border rounded-lg bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary"
-                  />
+    return (
+        <main className="mx-auto max-w-3xl space-y-5">
+            <header className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-xl font-bold">Test Suite Runner</h2>
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                    <Link className="text-primary hover:underline" to="/automation/promo-label-tester">Promo Label Tester</Link>
+                    <button type="button" onClick={() => setCreateOpen(true)} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2">
+                        <Plus className="h-4 w-4" /> Create suite
+                    </button>
                 </div>
-              </div>
+            </header>
 
-              <div className="flex justify-end gap-2.5 pt-4 border-t">
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(false)}
-                  className="px-4 py-2 rounded-lg border hover:bg-accent text-xs font-semibold text-foreground transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={false}
-                  className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/95 transition-all shadow-md shadow-primary/20 disabled:opacity-50"
-                >
-                  Create Suite
-                </button>
-              </div>
+            <form onSubmit={submit} className="space-y-4 rounded-xl border bg-card p-5">
+                <fieldset className="space-y-4" disabled={run.isPending}>
+                    {restrictions.length > 0 && <label className="mb-4 block text-sm font-medium">
+                        Cart restriction code
+                        <select className={field} value={restrictionSelection} onChange={event => {
+                            const value = event.target.value;
+                            const codes = value === 'all' ? restrictionCodes : value ? [value] : [];
+                            setSelected(codes);
+                            setSuite(codes[0] ?? '');
+                            setConfirmed(false);
+                            run.reset();
+                        }}>
+                            <option value="">Select a restriction</option>
+                            <option value="all">All cart restrictions ({restrictions.length})</option>
+                            {restrictions.map(item => <option key={item.suiteCode} value={item.suiteCode}>
+                                {item.suiteName.slice('Cart restriction · '.length)}
+                            </option>)}
+                        </select>
+                        <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                            Uses a temporary cart on matching UAT and HAC targets. Missing fixtures are reported as blocked.
+                        </span>
+                    </label>}
+                    <SuitePicker suites={suites.data ?? []} selected={selected}
+                        onChange={changeSelection} onFocus={reviewSuite} renderSteps={renderSteps} />
+                    {suite && !selected.includes(suite) && <div className="rounded-lg border px-3 pb-3">{renderSteps(suite)}</div>}
+                    {selected.length > 1 && <p className="text-sm text-muted-foreground">
+                        Suites run in the order shown above using the settings below. Each suite gets its own run record.
+                    </p>}
+                    {(suites.isLoading || targets.isLoading) && <p role="status" className="text-sm">Loading suite configuration…</p>}
+                    {suites.isError && <button type="button" className="text-sm underline" onClick={() => void suites.refetch()}>Retry loading suites</button>}
+                    {targets.isError && <button type="button" className="text-sm underline" onClick={() => void targets.refetch()}>Retry loading targets</button>}
+                    {hasWallet && <p className="rounded-lg border p-3 text-sm">
+                        Req 8 uses AEM UAT2 in English and SAP UAT. Validation stops at checkout before payment.
+                    </p>}
+                    {!walletOnly && <><div className="grid gap-4 sm:grid-cols-2">
+                        {targetSelect('Environment preset', 'storefrontTarget', targets.data?.storefronts)}
+                        <label className="block text-sm font-medium">Channel
+                            <select className={field} value={settings.channel} onChange={event => setSettings({ ...settings, channel: event.target.value as RunSettings['channel'] ?? 'ISC' })}>
+                                <option value="ISC">ISC</option>
+                                <option value="WECHAT" disabled>WeChat · action support pending</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    {targets.data && <div className="grid gap-2 text-xs sm:grid-cols-2">
+                        <p className="break-all"><strong>SAP HAC</strong> {targets.data.hac[settings.hacTarget]}</p>
+                        <p className="break-all"><strong>SAP Backoffice</strong> {targets.data.backoffice[settings.backofficeTarget]}</p>
+                    </div>}
+                    <details className="rounded-lg border p-3">
+                        <summary className="cursor-pointer text-sm font-medium">Override SAP targets</summary>
+                        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                            {targetSelect('SAP HAC', 'hacTarget', targets.data?.hac)}
+                            {targetSelect('SAP Backoffice', 'backofficeTarget', targets.data?.backoffice)}
+                        </div>
+                    </details></>}
+
+                    {needsProduct && <label className="block text-sm font-medium">
+                        Test product code
+                        <input className={field} value={productCode} placeholder="Enter a product code available in the selected environment"
+                            onChange={event => { setProductCode(event.target.value); setConfirmed(false); }} />
+                    </label>}
+
+                    <details className="rounded-lg border p-3">
+                        <summary className="cursor-pointer text-sm font-medium">
+                            Run settings <span className="ml-2 font-normal text-muted-foreground">
+                                {settings.headless ? 'Headless' : 'Headed'} · {settings.screenshotMode === 'FAILURE' ? 'Screenshots on failure' : settings.screenshotMode === 'ALL' ? 'Screenshots every step' : 'Screenshots off'}
+                            </span>
+                        </summary>
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                            <label className="text-sm">Browser
+                                <select className={field} value={settings.headless ? 'headless' : 'headed'}
+                                    onChange={e => setSettings({ ...settings, headless: e.target.value === 'headless', inspectionSeconds: 0 })}>
+                                    <option value="headless">Headless</option><option value="headed">Headed</option>
+                                </select>
+                            </label>
+                            {!walletOnly && !settings.headless && <label className="text-sm">Keep browser open after completion
+                                <select className={field} value={settings.inspectionSeconds}
+                                    onChange={e => setSettings({ ...settings, inspectionSeconds: Number(e.target.value) })}>
+                                    <option value={0}>Close automatically</option><option value={30}>30 seconds</option>
+                                    <option value={60}>60 seconds</option><option value={120}>120 seconds</option>
+                                </select>
+                            </label>}
+                            <label className="text-sm">Screenshots
+                                <select className={field} value={settings.screenshotMode}
+                                    onChange={e => setSettings({ ...settings, screenshotMode: e.target.value as Required<RunSettings>['screenshotMode'] })}>
+                                    <option value="FAILURE">On failure</option><option value="ALL">Every step</option><option value="OFF">Off</option>
+                                </select>
+                            </label>
+                            <label className="text-sm">Video
+                                <select className={field} value={!settings.captureVideo ? 'OFF' : settings.retainVideoOnFailure ? 'FAILURE' : 'ALL'}
+                                    onChange={e => setSettings({ ...settings, captureVideo: e.target.value !== 'OFF', retainVideoOnFailure: e.target.value === 'FAILURE' })}>
+                                    <option value="FAILURE">On failure</option><option value="ALL">Every run</option><option value="OFF">Off</option>
+                                </select>
+                            </label>
+                            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.captureLogs}
+                                onChange={e => setSettings({ ...settings, captureLogs: e.target.checked })} /> Capture step logs</label>
+                            {!walletOnly && <><label className="text-sm">Storefront language
+                                <select className={field} value={locale} onChange={e => setLocale(e.target.value)}>
+                                    <option value="en">English</option><option value="zh">Chinese</option>
+                                </select>
+                            </label>
+                            <label className="text-sm">BCRS product count
+                                <input className={field} type="number" min={1} max={25} value={productCount} onChange={e => setProductCount(Number(e.target.value))} />
+                            </label>
+                            </>}
+                            {batchSteps.some(step => step.actionCode.includes('BCRS')) && <label className="text-sm">BCRS MP numbers (optional)
+                                <input className={field} value={mpCodes} onChange={e => setMpCodes(e.target.value)} />
+                            </label>}
+                        </div>
+                        {hasCartOptions && (
+                            <div className="mt-4 grid gap-3 border-t pt-3 sm:grid-cols-2">
+                                {(['add', 'increase', 'decrease', 'remove'] as const).map(key => (
+                                    <label key={key} className="flex items-center gap-2 text-sm capitalize">
+                                        <input type="checkbox" checked={cart[key]}
+                                            onChange={e => setCart({ ...cart, [key]: e.target.checked })} /> {key}
+                                    </label>
+                                ))}
+                                {(['addQty', 'increaseQty', 'decreaseQty'] as const).map((key, index) => (
+                                    <label key={key} className="text-sm">{['Add quantity', 'Increase to quantity', 'Decrease to quantity'][index]}
+                                        <input className={field} type="number" min={1} max={25} value={cart[key]}
+                                            onChange={e => setCart({ ...cart, [key]: Number(e.target.value) })} />
+                                    </label>
+                                ))}
+                                <label className="text-sm">Collection
+                                    <select className={field} value={cart.collection} onChange={e => setCart({ ...cart, collection: e.target.value })}>
+                                        <option value="home">Home delivery</option><option value="arrival">Arrival</option><option value="departure">Departure</option>
+                                    </select>
+                                </label>
+                                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={cart.placeOrder}
+                                    onChange={e => { setCart({ ...cart, placeOrder: e.target.checked }); setConfirmed(false); }} /> Place order</label>
+                            </div>
+                        )}
+                    </details>
+                    {!hasWallet && selected.length === 1 && selected[0] === suite && (
+                        <div className="flex flex-wrap items-center gap-3">
+                            <button type="button" className="text-sm text-primary underline" disabled={saveDefaults.isPending || !targets.data}
+                                onClick={() => saveDefaults.mutate()}>Save as suite defaults</button>
+                            {saveDefaults.isSuccess && <span role="status" className="text-sm">Defaults saved</span>}
+                            {saveDefaults.isError && <span role="alert" className="text-sm text-rose-500">{saveDefaults.error.message}</span>}
+                        </div>
+                    )}
+                    {requiresConfirmation && (
+                        <label className="flex gap-2 rounded-lg border border-amber-500/40 p-3 text-sm">
+                            <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+                            I reviewed the steps that can change data in the selected environment.
+                        </label>
+                    )}
+                    {run.isError && <p role="alert" className="text-sm text-rose-500">{run.error.message}</p>}
+                    <button type="submit" disabled={!canRun} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+                        <Play className="h-4 w-4" /> {run.isPending ? 'Queuing…' : selected.length > 1 ? `Run ${selected.length} suites` : 'Run suite'}
+                    </button>
+                    {!hasWallet && selected.length === 1 && selected[0] === suite && productReady && <Link className="ml-4 text-sm text-primary hover:underline" to="/automation/scheduler"
+                        state={{ suiteCode: suite, runSettings: { ...runOptions, cartPlaceOrder: false } }}>Schedule this suite</Link>}
+                </fieldset>
             </form>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
+            {createOpen && <SuiteBuilder onClose={() => setCreateOpen(false)} />}
+            {editSuite && editSteps && <SuiteBuilder key={editSuite.suiteCode} onClose={() => setEditCode(null)}
+                initial={{ suiteName: editSuite.suiteName, suiteCode: editSuite.suiteCode, steps: editSteps }} />}
+        </main>
+    );
+}

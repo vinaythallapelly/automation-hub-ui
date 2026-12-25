@@ -164,7 +164,13 @@ export const CommerceDeals: React.FC = () => {
             navigate('/commerce/cart');
             return;
         }
-        if (url.startsWith('/')) {
+        const query = url.startsWith('promotionCode=') ? url : url.split('?')[1];
+        const promotionCode = query ? new URLSearchParams(query).get('promotionCode') : null;
+        if (promotionCode) {
+            navigate(`/commerce/search?${new URLSearchParams({ promotion: promotionCode, listingName: deal.title })}`);
+            return;
+        }
+        if (url.startsWith('/') && !url.startsWith('//')) {
             navigate(url);
             return;
         }
